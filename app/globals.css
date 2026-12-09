@@ -1,0 +1,4 @@
+:root { color-scheme: dark; --bg: #0a0a12; --fg: #f4f2ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, sans-serif; }
+main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; }
