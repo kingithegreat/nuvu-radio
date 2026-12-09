@@ -1,0 +1,65 @@
+ RUN  v5.1.2 /workspace/nuvu-radio-tools/integration
+fixtures in /workspace/nuvu-radio-tools/integration/auditor/.work/fixtures
+ ✓ auditor/test/auditor.test.ts > decide() rules (pure) > never returns anything but approve | reject | needs-review 3ms
+ ✓ auditor/test/auditor.test.ts > decide() rules (pure) > rejects free-plan Suno tracks (rights gate) 0ms
+ ✓ auditor/test/auditor.test.ts > decide() rules (pure) > flags clipping for review 0ms
+stdout | auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > good file gets verdict + loudness/peak/silence metrics + local fingerprint (AcoustID off)
+A6 good.mp3 -> {"verdict":"approve","loudness_lufs":-14.4,"peak_db":-6.7,"silence_s":0,"fp":"6d9f95e248ae"}
+ ✓ auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > good file gets verdict + loudness/peak/silence metrics + local fingerprint (AcoustID off) 418ms
+stdout | auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > silent file is rejected with a reason
+A6 silent.mp3 -> reject [
+  'Silent or nearly silent: 40.0s of 40.0s below -50 dB, integrated loudness -70.0 LUFS'
+]
+ ✓ auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > silent file is rejected with a reason 389ms
+stdout | auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > corrupt file is rejected with a reason
+A6 corrupt.mp3 -> reject [
+  'Decode failed: /workspace/nuvu-radio-tools/integration/auditor/.work/fixtures/corrupt.mp3: Invalid data found when processing input'
+]
+ ✓ auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > corrupt file is rejected with a reason 69ms
+ ✓ auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > too-short file is rejected 199ms
+ ✓ auditor/test/auditor.test.ts > A6: auditor on real files (ffmpeg + fpcalc) > writes verdicts for pending tracks but never auto-approves (status stays pending) 813ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A4: artist A cannot update artist B's track 6ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A4: artist A cannot delete artist B's track 2ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A4: artist A cannot edit or delete artist B's artist profile 2ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A4: artist A cannot move their own track onto artist B 3ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > artist can edit their own track 1ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > artist cannot approve their own track (only admins change status) 1ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A2: artist upload lands pending even if it claims approved, and the public cannot see it 3ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A9 (DB layer): a track cannot be stored without the 'I own 100%' rights confirmation 2ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > artist cannot upload under someone else's artist 2ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > users cannot make themselves admin 3ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > only admins write the schedule; only approved tracks can be scheduled 4ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > A3 (DB layer): admin approves -> schedulable; takedown clears upcoming schedule slots and hides it 5ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > public sees only approved tracks of published artists; Longwhite420 placeholder stays hidden (admin-only) 3ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > verdicts are hidden from the public and from other artists 4ms
+ ✓ tests/db/rls.test.ts > RLS (Postgres) > anonymous play logging works for public tracks only 3ms
+stdout | tests/db/search.test.ts > search_catalog (FTS + pg_trgm) > A5: 'stretlight' (typo) returns Streetlight Records and its tracks
+A5 search_catalog('stretlight') -> [{"kind":"artist","title":"Streetlight Records","artist_slug":"streetlight-records","score":0.7692308},{"kind":"track","title":"Corner Static (Test Audio)","artist_slug":"streetlight-records","score":0.6923077},{"kind":"track","title":"Low Glow (Test Audio)","artist_slug":"streetlight-records","score":0.6923077},{"kind":"track","title":"Night Bus Hum (Test Audio)","artist_slug":"streetlight-records","score":0.6923077}]
+ ✓ tests/db/search.test.ts > search_catalog (FTS + pg_trgm) > A5: 'stretlight' (typo) returns Streetlight Records and its tracks 7ms
+ ✓ tests/db/search.test.ts > search_catalog (FTS + pg_trgm) > finds by genre and title, typo tolerant 5ms
+ ✓ tests/db/search.test.ts > search_catalog (FTS + pg_trgm) > never returns the unpublished Longwhite420 placeholder to the public 2ms
+ ✓ tests/schedule-builder.test.ts > schedule builder (NR-5) > fills the window with contiguous slots 2ms
+ ✓ tests/schedule-builder.test.ts > schedule builder (NR-5) > never repeats a track within N slots 3ms
+ ✓ tests/schedule-builder.test.ts > schedule builder (NR-5) > balances genres: no back-to-back genre when alternatives exist, and hip-hop does not dominate 3ms
+ ✓ tests/schedule-builder.test.ts > schedule builder (NR-5) > A3: a newly approved track is included in the next build 0ms
+ ✓ tests/schedule-builder.test.ts > schedule builder (NR-5) > is deterministic for a seed and handles a single track 0ms
+ ✓ tests/trigram.test.ts > demo-mode trigram search (mirrors pg_trgm) > A5: 'stretlight' matches 'Streetlight Records' strongly 2ms
+ ✓ tests/trigram.test.ts > demo-mode trigram search (mirrors pg_trgm) > does not match unrelated names 0ms
+ ✓ tests/station.test.ts > virtual-live resolver (A1) > two listeners 30 s apart get the same track at the shared offset 2ms
+ ✓ tests/station.test.ts > virtual-live resolver (A1) > lists up-next in order 1ms
+ ✓ tests/station.test.ts > virtual-live resolver (A1) > A7: keeps playing past the end of the last build by looping it 0ms
+ ✓ tests/station.test.ts > virtual-live resolver (A1) > in a gap nothing is on air and the next slot is queued 0ms
+ ✓ tests/station.test.ts > virtual-live resolver (A1) > resyncs only when drift exceeds 2 s 0ms
+ ✓ tests/validation.test.ts > upload validation (A9) > accepts a complete submission 2ms
+ ✓ tests/validation.test.ts > upload validation (A9) > A9: blocks submit without the 'I own 100%' checkbox 0ms
+ ✓ tests/validation.test.ts > upload validation (A9) > A9: blocks submit when AI-made is unanswered 0ms
+ ✓ tests/validation.test.ts > upload validation (A9) > A9: blocks AI-made tracks without the Suno/Udio plan answer 0ms
+ ✓ tests/validation.test.ts > upload validation (A9) > A9: blocks submit without accepting the licence + Terms 0ms
+ ✓ tests/validation.test.ts > upload validation (A9) > only MP3 under 50 MB 0ms
+ ✓ tests/smoke.test.ts > PWA manifest > is installable (name, start_url, standalone, 192 + 512 icons, maskable) 3ms
+ Test Files  8 passed (8)
+      Tests  45 passed (45)
+   Start at  00:47:19
+   Duration  4.49s (tests 89%, transform 5%, import 5%, worker 1%)
+    Isolate  8 workers spawned · ~94ms startup each (spawn + environment, per file)
+             at least ~656ms faster with isolate: false — reuses workers across files instead of one per file
