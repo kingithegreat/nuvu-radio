@@ -1,0 +1,116 @@
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+
+type Errors = Record<string, string>;
+
+function measureDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const a = new Audio();
+    const url = URL.createObjectURL(file);
+    a.preload = "metadata";
+    a.onloadedmetadata = () => { resolve(Number.isFinite(a.duration) ? a.duration : null); URL.revokeObjectURL(url); };
+    a.onerror = () => { resolve(null); URL.revokeObjectURL(url); };
+    a.src = url;
+  });
+}
+
+export function UploadForm({ genres }: { genres: string[] }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [genre, setGenre] = useState("");
+  const [owner, setOwner] = useState(false);
+  const [ai, setAi] = useState<"" | "yes" | "no">("");
+  const [suno, setSuno] = useState<"" | "paid" | "free" | "not-suno">("");
+  const [licence, setLicence] = useState(false);
+  const [errors, setErrors] = useState<Errors>({});
+  const [state, setState] = useState<"idle" | "sending" | "done">("idle");
+  const [result, setResult] = useState<{ id: string; title: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const rightsDone = owner && ai !== "" && (ai === "no" || suno !== "") && licence;
+  const canSubmit = Boolean(file && title.trim() && genre && rightsDone) && state !== "sending";
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    if (!file) return;
+    setState("sending");
+    const duration_s = await measureDuration(file);
+    const res = await fetch("/api/uploads", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title, genre, filename: file.name, size_bytes: file.size, mime: file.type, duration_s,
+        rights_owner_ok: owner, ai_made: ai || undefined, suno: suno || undefined, accept_licence: licence }),
+    });
+    const data = await res.json();
+    if (!res.ok) { setErrors(data.errors ?? {}); setFormError(data.error ?? "Upload failed"); setState("idle"); return; }
+    const put = await fetch(data.upload.url, { method: "PUT", headers: data.upload.headers, body: file });
+    if (!put.ok) { setFormError("The file didn't upload. Try again."); setState("idle"); return; }
+    setResult({ id: data.track.id, title: data.track.title });
+    setState("done");
+  }
+
+  if (state === "done" && result) {
+    return (
+      <div className="card stack" role="status">
+        <h2 className="section-title">Uploaded: pending review</h2>
+        <p><strong>{result.title}</strong> is in the review queue with status <span className="badge badge-pending">pending</span>. It won&apos;t play on the station or on your page until an admin approves it.</p>
+        <Link href="/me" className="btn btn-primary">See my tracks</Link>
+      </div>
+    );
+  }
+
+  return (
+    <form className="card stack upload-form" onSubmit={submit} noValidate>
+      <div className="field">
+        <label htmlFor="file">MP3 file</label>
+        <input id="file" type="file" accept=".mp3,audio/mpeg" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-describedby="file-help" />
+        <p id="file-help" className="muted small">MP3 only, up to 50 MB.</p>
+        {errors.filename || errors.size_bytes ? <p className="field-error">{errors.filename ?? errors.size_bytes}</p> : null}
+      </div>
+      <div className="field">
+        <label htmlFor="title">Title</label>
+        <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+        {errors.title ? <p className="field-error">{errors.title}</p> : null}
+      </div>
+      <div className="field">
+        <label htmlFor="genre">Genre</label>
+        <select id="genre" value={genre} onChange={(e) => setGenre(e.target.value)}>
+          <option value="">Choose a genre</option>
+          {genres.map((g) => <option key={g} value={g}>{g}</option>)}
+        </select>
+        {errors.genre ? <p className="field-error">{errors.genre}</p> : null}
+      </div>
+
+      <fieldset className="rights">
+        <legend>Rights (all required)</legend>
+        <label className="check"><input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} /> <span>I own 100% of this recording, the beat and the lyrics (or have written permission for every part).</span></label>
+        {errors.rights_owner_ok ? <p className="field-error">{errors.rights_owner_ok}</p> : null}
+        <div className="radio-row" role="radiogroup" aria-labelledby="ai-q">
+          <span id="ai-q">Was AI used to make this track?</span>
+          <label className="check"><input type="radio" name="ai" checked={ai === "yes"} onChange={() => setAi("yes")} /> <span>Yes</span></label>
+          <label className="check"><input type="radio" name="ai" checked={ai === "no"} onChange={() => { setAi("no"); setSuno(""); }} /> <span>No</span></label>
+        </div>
+        {errors.ai_made ? <p className="field-error">{errors.ai_made}</p> : null}
+        {ai === "yes" ? (
+          <div className="radio-row" role="radiogroup" aria-labelledby="suno-q">
+            <span id="suno-q">If you used Suno or Udio, was it made on a paid plan?</span>
+            <label className="check"><input type="radio" name="suno" checked={suno === "paid"} onChange={() => setSuno("paid")} /> <span>Yes, paid plan</span></label>
+            <label className="check"><input type="radio" name="suno" checked={suno === "free"} onChange={() => setSuno("free")} /> <span>No, free plan</span></label>
+            <label className="check"><input type="radio" name="suno" checked={suno === "not-suno"} onChange={() => setSuno("not-suno")} /> <span>Didn&apos;t use Suno/Udio</span></label>
+          </div>
+        ) : null}
+        {suno === "free" ? <p className="field-warn">Free-plan Suno/Udio songs aren&apos;t licensed for broadcast, so they won&apos;t go into rotation.</p> : null}
+        {errors.suno ? <p className="field-error">{errors.suno}</p> : null}
+        <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I agree to the <Link href="/licence">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms">Terms</Link>.</span></label>
+        {errors.accept_licence ? <p className="field-error">{errors.accept_licence}</p> : null}
+      </fieldset>
+
+      {formError ? <p className="field-error" role="alert">{formError}</p> : null}
+      <button className="btn btn-primary btn-lg" type="submit" disabled={!canSubmit} aria-describedby="submit-help">
+        {state === "sending" ? "Uploading…" : "Submit for review"}
+      </button>
+      {!rightsDone ? <p id="submit-help" className="muted small">Submit unlocks once every rights question is answered.</p> : <p id="submit-help" className="muted small">Your track lands as pending and is reviewed before it plays.</p>}
+    </form>
+  );
+}
