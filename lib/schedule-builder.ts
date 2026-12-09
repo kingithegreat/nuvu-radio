@@ -1,0 +1,51 @@
+// Schedule builder (NR-5): genre balance + no repeat within N tracks. Pure + deterministic for a given seed.
+export interface BuildTrack { id: string; genre: string | null; duration_s: number }
+export interface BuildOptions { startAtMs: number; durationMs: number; noRepeatWithin?: number; seed?: number }
+export interface BuiltSlot { track_id: string; starts_at_ms: number; ends_at_ms: number }
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function buildSchedule(tracks: BuildTrack[], opts: BuildOptions): BuiltSlot[] {
+  const usable = tracks.filter((t) => t.duration_s > 0);
+  if (!usable.length) return [];
+  const rand = mulberry32(opts.seed ?? 1);
+  const n = Math.max(0, Math.min(opts.noRepeatWithin ?? 4, usable.length - 1));
+  const genreKey = (t: BuildTrack) => (t.genre ?? "other").toLowerCase();
+  const genres = new Set(usable.map(genreKey));
+  const genrePlays = new Map<string, number>();
+  const trackPlays = new Map<string, number>();
+  const history: BuildTrack[] = [];
+  const slots: BuiltSlot[] = [];
+  let t = opts.startAtMs;
+  const end = opts.startAtMs + opts.durationMs;
+  while (t < end && slots.length < 20_000) {
+    const recent = new Set(n > 0 ? history.slice(-n).map((h) => h.id) : []);
+    const lastGenre = history.length ? genreKey(history[history.length - 1]!) : null;
+    const candidates = usable.filter((c) => !recent.has(c.id));
+    let best: BuildTrack | null = null;
+    let bestScore = Infinity;
+    for (const c of candidates) {
+      const g = genreKey(c);
+      const score = (genrePlays.get(g) ?? 0) * 10 + (trackPlays.get(c.id) ?? 0) * 3
+        + (genres.size > 1 && g === lastGenre ? 1000 : 0) + rand();
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    const pick = best!;
+    const dur = Math.round(pick.duration_s * 1000);
+    slots.push({ track_id: pick.id, starts_at_ms: t, ends_at_ms: t + dur });
+    history.push(pick);
+    genrePlays.set(genreKey(pick), (genrePlays.get(genreKey(pick)) ?? 0) + 1);
+    trackPlays.set(pick.id, (trackPlays.get(pick.id) ?? 0) + 1);
+    t += dur;
+  }
+  return slots;
+}

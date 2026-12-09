@@ -1,0 +1,3 @@
+export const PlayIcon = () => (<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor" /></svg>);
+export const PauseIcon = () => (<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2" fill="currentColor" /><rect x="13.5" y="5" width="4.5" height="14" rx="1.2" fill="currentColor" /></svg>);
+export const Spinner = () => (<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" className="spin"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="3" strokeDasharray="40 20" /></svg>);
