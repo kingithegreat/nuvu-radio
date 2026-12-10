@@ -6,6 +6,12 @@ import type { UploadTarget } from "../storage";
 export type AdminAction = "approve" | "reject" | "takedown";
 export interface StationData { slots: Slot[]; tracks: Map<string, TrackWithArtist>; buildId: string | null }
 export interface BuildResult { build_id: string; slots: number; starts_at: string; ends_at: string; tracks: number }
+export type NightlyResult = { status: "built"; build_date: string } & BuildResult | { status: "exists"; build_date: string } | { status: "delegated"; detail: string };
+/** NZ calendar day used as the nightly build key (idempotency). */
+export function nzBuildDate(at = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Auckland", year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+}
+export const NIGHTLY = { hours: 26, noRepeatWithin: 4, minGapMinutes: 30 } as const;
 
 /** Data access. Demo mode = in-memory/JSON mock; Supabase mode = RLS-protected Postgres. Same rules either way. */
 export interface Repo {
@@ -22,7 +28,10 @@ export interface Repo {
   listAdminTracks(viewer: Viewer): Promise<{ pending: PendingItem[]; live: TrackWithArtist[]; hiddenArtists: Artist[] }>;
   adminAction(viewer: Viewer, trackId: string, action: AdminAction, reason: string | null): Promise<Track>;
   buildSchedule(viewer: Viewer, opts?: { hours?: number; noRepeatWithin?: number }): Promise<BuildResult>;
-  recordPlay(trackId: string, clientHash: string | null): Promise<void>;
+  /** Returns true when counted, false when deduped / not public. */
+  recordPlay(trackId: string, clientHash: string | null): Promise<boolean>;
+  /** NR-15 nightly build. Idempotent per NZ day; on failure the previous build keeps looping. */
+  runNightlyBuild(opts?: { force?: boolean; buildDate?: string }): Promise<NightlyResult>;
 }
 
 export class RepoError extends Error {

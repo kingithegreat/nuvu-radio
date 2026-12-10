@@ -7,9 +7,13 @@ export interface StorageAdapter {
   readonly driver: "supabase" | "local";
   createUploadTarget(objectPath: string): Promise<UploadTarget>;
   playback(objectPath: string, ttlSeconds: number): Promise<Playback>;
+  /** Small text objects (HLS playlists). */
+  readText(objectPath: string): Promise<string | null>;
+  /** URLs a browser can fetch for the given objects (signed in Supabase mode). */
+  publicUrls(objectPaths: string[], ttlSeconds: number, routeFor: (objectPath: string) => string): Promise<string[]>;
 }
 
-/** Bundled CC0/generated test audio is served statically from /public/test-audio in every mode. */
+/** Bundled CC0/generated test audio (and its HLS) is served statically from /public/test-audio in every mode. */
 export function bundledTestAudio(objectPath: string): string | null {
   return /^test-audio\/[a-z0-9-]+\.mp3$/.test(objectPath) ? "/" + objectPath : null;
 }

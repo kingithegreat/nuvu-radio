@@ -7,13 +7,14 @@ import type { Artist, PendingItem, Profile, ScheduleRow, SearchHit, Track, Track
 import { slugify, type ValidUpload } from "../validation";
 import { canSeeArtist, canSeeTrack, isPublicTrack } from "../visibility";
 import { dataDir } from "./paths";
-import { RepoError, type AdminAction, type BuildResult, type Repo, type StationData } from "./repo";
+import { NIGHTLY, nzBuildDate, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
 import { DEMO_USERS, SEED_ARTISTS, SEED_TRACKS } from "./seed";
 
 interface MockDb {
   version: 1; users: Profile[]; artists: Artist[]; tracks: Track[];
   uploads: { id: string; track_id: string; uploader_id: string; original_filename: string; size_bytes: number; mime: string; created_at: string }[];
   verdicts: Verdict[]; schedule: ScheduleRow[]; plays: { id: number; track_id: string; played_at: string; client_hash: string | null }[];
+  schedule_builds?: { build_date: string; build_id: string; slots: number; starts_at: string; ends_at: string; source: string; created_at: string }[];
 }
 
 const DEFAULT_HOURS = 6;
@@ -52,14 +53,16 @@ function withArtist(db: MockDb, t: Track): TrackWithArtist {
 }
 const artistOf = (db: MockDb, t: Track) => db.artists.find((a) => a.id === t.artist_id);
 
-function insertBuild(db: MockDb, startAtMs: number, hours: number, noRepeatWithin: number): BuildResult {
+function insertBuild(db: MockDb, startAtMs: number, hours: number, noRepeatWithin: number, minGapMinutes = 0): BuildResult {
   const live = db.tracks.filter((t) => isPublicTrack(t, artistOf(db, t)) && (t.duration_s ?? 0) > 0);
+  // Fail BEFORE touching the schedule: the station keeps looping the previous build.
+  if (!live.length) throw new RepoError("no approved tracks to schedule", 409);
   const buildId = crypto.randomUUID();
   const builtAt = new Date().toISOString();
   // Keep what already aired / is airing; replace everything after the build start.
   db.schedule = db.schedule.filter((s) => Date.parse(s.starts_at) < startAtMs);
   const slots = buildSchedule(live.map((t) => ({ id: t.id, genre: t.genre, duration_s: Number(t.duration_s) })),
-    { startAtMs, durationMs: hours * 3_600_000, noRepeatWithin, seed: Math.floor(startAtMs / 1000) });
+    { startAtMs, durationMs: hours * 3_600_000, noRepeatWithin, minGapMinutes, seed: Math.floor(startAtMs / 1000) });
   let id = db.schedule.reduce((m, s) => Math.max(m, s.id), 0);
   for (const s of slots) db.schedule.push({ id: ++id, track_id: s.track_id, starts_at: new Date(s.starts_at_ms).toISOString(), ends_at: new Date(s.ends_at_ms).toISOString(), built_at: builtAt, build_id: buildId });
   return { build_id: buildId, slots: slots.length, tracks: live.length,
@@ -195,9 +198,26 @@ export class MockRepo implements Repo {
   async recordPlay(trackId: string, clientHash: string | null) {
     const db = load();
     const t = db.tracks.find((x) => x.id === trackId);
-    if (!t || !isPublicTrack(t, artistOf(db, t))) return;
-    db.plays.push({ id: db.plays.length + 1, track_id: trackId, played_at: new Date().toISOString(), client_hash: clientHash?.slice(0, 64) ?? null });
+    if (!t || !isPublicTrack(t, artistOf(db, t))) return false;
+    const client = clientHash?.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 64) || null;
+    const cutoff = Date.now() - 10 * 60_000; // same device + same track within 10 min counts once (matches record_play)
+    if (client && db.plays.some((p) => p.track_id === trackId && p.client_hash === client && Date.parse(p.played_at) > cutoff)) return false;
+    db.plays.push({ id: db.plays.length + 1, track_id: trackId, played_at: new Date().toISOString(), client_hash: client });
     save(db);
+    return true;
+  }
+  async runNightlyBuild(opts: { force?: boolean; buildDate?: string } = {}): Promise<NightlyResult> {
+    const db = load();
+    const buildDate = opts.buildDate ?? nzBuildDate();
+    db.schedule_builds ??= [];
+    if (!opts.force && db.schedule_builds.some((b) => b.build_date === buildDate)) return { status: "exists", build_date: buildDate };
+    const now = Date.now();
+    const onAir = db.schedule.find((s) => Date.parse(s.starts_at) <= now && now < Date.parse(s.ends_at));
+    const res = insertBuild(db, onAir ? Date.parse(onAir.ends_at) : now, NIGHTLY.hours, NIGHTLY.noRepeatWithin, NIGHTLY.minGapMinutes);
+    db.schedule_builds = db.schedule_builds.filter((b) => b.build_date !== buildDate);
+    db.schedule_builds.push({ build_date: buildDate, build_id: res.build_id, slots: res.slots, starts_at: res.starts_at, ends_at: res.ends_at, source: "cron", created_at: new Date().toISOString() });
+    save(db);
+    return { status: "built", build_date: buildDate, ...res };
   }
 }
 

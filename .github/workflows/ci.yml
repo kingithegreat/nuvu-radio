@@ -44,3 +44,38 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run check:bundle
+
+  supabase-e2e:
+    name: supabase e2e (local stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Dummy Google OAuth client for the local stack only (NR-16). Aden's real client goes in the Supabase dashboard.
+      SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID: nuvu-local-test-client.apps.googleusercontent.com
+      SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET: local-dummy-not-a-secret
+      SHOTS: e2e-shots
+      LOG: e2e-shots/e2e-supabase.json
+      CHROME_PATH: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.122.1
+      - name: Install ffmpeg (auditor + HLS)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg libchromaprint-tools >/dev/null
+      - run: npm ci
+      - name: supabase start
+        run: supabase start -x vector,logflare,imgproxy,studio,edge-runtime,realtime,postgres-meta,supavisor
+      - name: e2e against local Supabase (auth, storage, RLS, auditor, HLS, admin, cron, Google redirect, bundle check)
+        run: bash scripts/run-e2e-supabase.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-e2e
+          path: e2e-shots
+          if-no-files-found: ignore

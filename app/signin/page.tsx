@@ -12,7 +12,8 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
   return (
     <main className="container narrow">
       <h1 className="page-title">Sign in</h1>
-      <SignInPanel demoUsers={users} current={viewer?.displayName ?? null} next={next?.startsWith("/") ? next : "/"} />
+      <SignInPanel demoUsers={users} current={viewer?.displayName ?? null} next={next?.startsWith("/") ? next : "/"}
+        google={supabaseConfigured() && process.env.NEXT_PUBLIC_GOOGLE_AUTH === "on"} />
     </main>
   );
 }

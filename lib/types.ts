@@ -15,6 +15,7 @@ export interface Track {
   duration_s: number | null; storage_path: string; status: TrackStatus; ai_made: boolean;
   suno_paid_plan: boolean | null; rights_owner_ok: boolean; is_test_audio: boolean;
   rejection_reason: string | null; takedown_at: string | null; created_at: string;
+  hls_path?: string | null; hls_ready_at?: string | null;
 }
 
 export interface Verdict {
@@ -33,6 +34,8 @@ export interface SearchHit { kind: "artist" | "track"; id: string; title: string
 export interface PublicTrack {
   id: string; title: string; genre: string | null; duration_s: number; is_test_audio: boolean;
   artist: { name: string; slug: string }; audio_url: string;
+  /** HLS playlist (NR-14) when the auditor has produced one; progressive MP3 (audio_url) is the fallback. */
+  hls_url: string | null;
 }
 
 export interface NowPlaying {

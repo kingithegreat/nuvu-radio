@@ -220,3 +220,8 @@ label { font-weight: 600; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* R2: sign-in */
+.divider-or { display: flex; align-items: center; gap: .75rem; color: var(--muted, #9aa); font-size: .85rem; margin: .25rem 0; }
+.divider-or::before, .divider-or::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
+.btn-google { display: inline-flex; align-items: center; justify-content: center; gap: .6rem; }
