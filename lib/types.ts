@@ -5,6 +5,11 @@ export type VerdictKind = "approve" | "reject" | "needs-review";
 export interface Profile { id: string; role: Role; display_name: string | null }
 export interface Viewer { id: string; role: Role; displayName: string; email?: string | null }
 
+export interface StatRow { track_id: string; title: string; status: string; plays_7d: number; plays_30d: number; plays_total: number }
+export interface DailySummary { summary_date: string; data: Record<string, unknown>; markdown: string; created_at?: string }
+export interface TakedownInput { track_ref: string; claimant_name: string; claimant_email: string; relationship: "owner" | "label" | "publisher" | "agent" | "other"; details: string; good_faith: true }
+export interface TakedownRequest extends TakedownInput { id: string; track_id: string | null; status: "open" | "removed" | "dismissed"; resolved_at: string | null; created_at: string; track_title?: string | null }
+export interface OutboxRow { id: string; to_address: string; subject: string; body: string; kind: string; related_id: string | null; status: "queued" | "sent" | "failed"; created_at: string }
 export interface Artist {
   id: string; owner_id: string | null; name: string; slug: string; bio: string | null;
   artwork_url: string | null; socials: Record<string, string>; published: boolean; created_at: string;

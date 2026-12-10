@@ -15,8 +15,11 @@ export async function GET(req: Request) {
   if (req.headers.get("authorization") !== `Bearer ${secret}`) return json({ error: "Unauthorized" }, 401);
   const force = new URL(req.url).searchParams.get("force") === "1";
   try {
-    const res = await (await getRepo()).runNightlyBuild({ force });
-    return json(res);
+    const repo = await getRepo();
+    const res = await repo.runNightlyBuild({ force });
+    // NR-19: demo mode writes the daily summary in the same daily run (Hobby cron budget); Supabase mode uses pg_cron.
+    const summary = repo.mode === "demo" ? (await repo.generateSummary("cron")).summary_date : "pg_cron";
+    return json({ ...res, summary });
   } catch (e) {
     const status = e instanceof RepoError ? e.status : 500;
     return json({ status: "failed", kept_previous_build: true, error: e instanceof Error ? e.message : String(e) }, status);
