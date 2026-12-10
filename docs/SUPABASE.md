@@ -31,6 +31,16 @@ CI job **supabase e2e (local stack)** runs `supabase start` on the GitHub runner
 7. **Auditor machine (kingsPc).** Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in that machine's shell env only. Keep them out of git; an untracked `auditor/.env` loaded by your shell is fine. Then run `node auditor/src/audit.mjs --supabase` (add `--hls-backfill` once to make HLS for already-approved tracks). It needs `ffmpeg`/`ffprobe` and `fpcalc`.
 8. **First admin.** Sign in once, then in the SQL editor run `update profiles set role = 'admin' where id = (select id from auth.users where email = '<you>')`.
 
+## Live project that already has round 1 (follow-up, 10 Dec 2026)
+
+The live project already has round 1's 4 migrations, the seed, 200 schedule slots and the private `tracks` bucket. Apply only the round 2 migrations, in filename order:
+
+1. `supabase/migrations/20261210020100_r2_backend.sql` (#5): HLS columns + guard, `schedule_builds`, `build_daily_schedule`, pg_cron `nuvu-nightly-schedule`, `record_play` (dedupe, direct insert on plays revoked), Storage policy "public audio of public tracks", HLS MIME types on `tracks`.
+2. `supabase/migrations/20261210030100_r2_features.sql` (#6): profile checks + guard, public `artwork` bucket + policies, `artist_track_stats`, `app_settings`, `takedown_requests`, `outbox`, `resolve_takedown`, `daily_summaries`, `generate_daily_summary`, pg_cron `nuvu-daily-summary`.
+3. `supabase/migrations/20261210040100_r2_live_baseline.sql` (#7): moves the round 2 `seed.sql` HLS update for the bundled Streetlight TEST AUDIO into a migration (seed.sql is not applied by `db push`), and makes the `tracks` bucket step idempotent without changing private/public.
+
+With the CLI: run `supabase migration list` first, to see which versions the live project has recorded. If round 1 was applied through the SQL editor rather than the CLI, the history table may be empty and `db push` would try to re-run round 1. In that case either run `supabase migration repair --status applied 20261210000100 20261210000200 20261210000300 20261210000400`, or paste the three round 2 files into the SQL editor in the order above. Don't re-run `seed.sql`.
+
 ## Free-tier limits to watch
 
 - **Storage: 1 GB.** Each track stores its MP3 *and* its HLS rendition:
