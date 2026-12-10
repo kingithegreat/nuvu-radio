@@ -13,7 +13,7 @@ Generated 10 Dec 2026 (NZDT). Everything here was run on free tiers only: a loca
 
 ## Test counts
 - `npm test` against real Postgres 17 (with the Supabase shim): **81/81** across 12 files. That covers RLS, search, the R2 backend and features, the auditor including HLS, the schedule builder, the nightly build, validation and the live DJ hook.
-- **Supabase e2e** (`scripts/e2e-supabase.mjs`, real GoTrue, Storage, PostgREST, pg_cron, Mailpit): **16/16**. Log: `docs/evidence/r2/e2e-supabase.json`. It runs in CI as job *supabase e2e (local stack)*.
+- **Supabase e2e** (`scripts/e2e-supabase.mjs`, real GoTrue, Storage, PostgREST, pg_cron): **16/16**. Log: `docs/evidence/r2/e2e-supabase.json`. It runs in CI as job *supabase e2e (local stack)*.
 - **Demo-mode A1–A9 rerun** (`scripts/evidence.mjs`): A1, A2, A3 (+takedown), A5, A6, A7 and A9 all pass. Log: `docs/evidence/r2/e2e-run.log`.
 - **Demo-mode R2 checks** (`scripts/evidence-r2.mjs`): **9/9**. Log: `docs/evidence/r2/demo-r2.log`.
 - `npm run check:bundle`: PASS (no service-role key, service_role JWT or sb_secret key anywhere in `.next`).
