@@ -1,0 +1,3 @@
+# nuvu-auditor start 2026-12-10T01:22:34.308Z · acoustid_lookup=off · auto_approve=never
+{"at":"2026-12-10T01:22:35.357Z","track_id":"0298a76d-aadd-4224-9fab-0d0de05133e0","title":"E2E Test Tone (Test Audio)","verdict":"approve","loudness_lufs":-14.4,"peak_db":-8.1,"silence_s":0,"decode_ok":true,"reasons":["All automated checks passed — recommendation only; an admin must approve"],"written":true,"hls":"ok (8 files)","status_after":"pending"}
+# nuvu-auditor end 2026-12-10T01:22:35.359Z

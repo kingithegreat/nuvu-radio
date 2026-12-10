@@ -1,0 +1,18 @@
+PASS NR-12.auth magic-link sign-in creates a real Supabase user + profile (listener) {"role":"listener"}
+PASS NR-12.upload upload lands in Supabase Storage (own uid folder) and the track is pending {"status":"pending","object":"fde4333b-127e-4799-9111-7f6e1d8867b4/0298a76d-aadd-4224-9fab-0d0de05133e0.mp3","bytes":512921,"mime":"audio/mpeg","role_after":"artist"}
+PASS NR-12.pending-hidden pending track is not playable publicly {"status":404}
+PASS NR-12.rls live RLS: artist B cannot edit/delete A's track, write into A's folder, read A's pending audio, approve, or self-promote {"update_rows":0,"delete_rows":0,"storage_write":"new row violates row-level security policy","signed_url":"Object not found","approve_rows":0,"promote":"only admins can grant admin"}
+PASS NR-13.verdict auditor wrote a real verdict row to Supabase and did not change status {"verdict":"approve","loudness_lufs":"-14.40","peak_db":"-8.10","silence_s":"0.00","decode_ok":true,"reasons":["All automated checks passed — recommendation only; an admin must approve"],"status_after":"pending"}
+PASS NR-14.hls auditor made HLS with ffmpeg and uploaded it to Storage {"hls_path":"hls/0298a76d-aadd-4224-9fab-0d0de05133e0/index.m3u8","files":8}
+PASS NR-12.admin admin approves through the UI (RLS admin path) and rebuilds the schedule via build_daily_schedule() {"status":"approved","slots":448,"new_track_scheduled":true,"hours":6}
+PASS NR-15.cron pg_cron job registered; build is idempotent per day {"job":{"jobname":"nuvu-nightly-schedule","schedule":"5 11 * * *"},"first":"built","second":"exists","slots":1937,"hours":26}
+PASS NR-14.play artist page plays HLS via hls.js (MSE browsers) and falls back to progressive MP3 when HLS fails {"auto":"hls.js","audio_time_s":1.817369,"blocked_hls":"mp3-fallback","chrome_native_hls_info_only":"mp3-fallback"}
+PASS NR-17.profile artist edits bio/socials/artwork in the UI (artwork in the public bucket); artist B can't edit it {"artwork_url_host":"127.0.0.1:54321/storage/v1/object/public/artwork","artwork_type":"image/png","b_update_rows":0}
+PASS NR-18.stats anonymous plays dedupe per device (10 min), raw inserts blocked, stats page shows per-track counts {"first":true,"repeat_same_device":false,"other_device":true,"direct_insert":"permission denied for table plays","plays_in_db":5,"stats_page_total":5}
+PASS NR-20.takedown takedown form -> request row -> outbox row to the placeholder address (queued, not sent) -> one-click remove takes it off air {"matched":true,"outbox":{"to_address":"takedown@nuvu-radio.invalid","status":"queued"},"request_after":"removed","future_slots":0,"audio_status":404}
+PASS NR-19.summary admin generates the daily summary (row + markdown); pg_cron job registered; no email sent {"date":"2026-12-09T11:00:00.000Z","first_line":"# Nuvu Radio daily summary: 2026-12-10","cron":"nuvu-daily-summary"}
+PASS NR-22.share track page has OG tags + a PNG share card; hidden artist stays 404 {"og_image":"/track/a0000000-0000-4000-8000-000000000001/opengraph-image?4bab07a05ae64135","og_type":"image/png","longwhite_status":404}
+PASS NR-16.google Continue with Google goes through Supabase Auth to accounts.google.com (dummy client id locally) {"host":"accounts.google.com","client_id":"nuvu-local-test-client.apps.googleusercontent.com","redirect_uri":"http://127.0.0.1:54321/auth/v1/callback"}
+PASS NR-13.bundle service-role key absent from .next (client + server output) {"out":"PASS: no service-role key, service_role JWT or sb_secret key in the build output"}
+
+16/16 checks passed in 19.5s

@@ -1,0 +1,6 @@
+home      100/100/100/100 LCP 0.8 s CLS 0 TBT 30 ms
+artist    100/100/100/100 LCP 0.8 s CLS 0 TBT 40 ms
+track     100/100/100/100 LCP 0.8 s CLS 0 TBT 40 ms
+search    100/100/100/100 LCP 0.8 s CLS 0 TBT 60 ms
+takedown  100/100/100/100 LCP 0.8 s CLS 0 TBT 40 ms
+signin    100/100/100/100 LCP 0.8 s CLS 0 TBT 40 ms

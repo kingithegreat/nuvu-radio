@@ -21,7 +21,7 @@ export function UpNext() {
                 <span className="truncate queue-title">{t.title}</span>
                 <span className="truncate muted small"><Link href={`/artist/${t.artist.slug}`}>{t.artist.name}</Link>{t.genre ? ` · ${t.genre}` : ""}</span>
               </span>
-              <span className="queue-time small">{t.starts_at > now ? `in ${mmss((t.starts_at - now) / 1000)}` : "now"}</span>
+              <span className="queue-time small" suppressHydrationWarning>{t.starts_at > now ? `in ${mmss((t.starts_at - now) / 1000)}` : "now"}</span>
             </li>
           ))}
         </ol>

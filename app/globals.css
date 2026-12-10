@@ -257,3 +257,14 @@ label { font-weight: 600; }
 .md ul, .md ol { margin: .25rem 0 .5rem 1.25rem; }
 .td-row { flex-wrap: wrap; }
 .notice { padding: .6rem .8rem; border-radius: 10px; background: rgba(120,140,255,.12); }
+
+/* R2 mobile fit: keep the header and hero inside a 390px viewport (no layout-viewport widening on phones). */
+.hero > *, .header-row > * { min-width: 0; }
+@media (max-width: 440px) {
+  .header-row { gap: 6px; }
+  .main-nav { gap: 0; font-size: 0.9rem; }
+  .main-nav a { padding: 10px 7px; }
+  .nav-chip { max-width: 7.2rem; }
+}
+.home-grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .home-grid { grid-template-columns: minmax(0, 1fr) 360px; } }
