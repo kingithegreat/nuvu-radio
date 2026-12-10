@@ -1,0 +1,6 @@
+# nuvu-auditor start 2026-12-09T11:18:20.104Z · acoustid_lookup=off · auto_approve=never
+{"file":"corrupt.mp3","verdict":"reject","loudness_lufs":null,"peak_db":null,"silence_s":null,"decode_ok":false,"duration_s":null,"reasons":["Decode failed: /workspace/nuvu-radio/auditor/.work/fixtures/corrupt.mp3: Invalid data found when processing input"]}
+{"file":"good.mp3","verdict":"approve","loudness_lufs":-14.4,"peak_db":-6.6,"silence_s":0,"decode_ok":true,"duration_s":40.045714,"fingerprint":"6d9f95e248ae","reasons":["All automated checks passed — recommendation only; an admin must approve"]}
+{"file":"short.mp3","verdict":"reject","loudness_lufs":-22.2,"peak_db":-18.5,"silence_s":0,"decode_ok":true,"duration_s":5.041633,"fingerprint":"20599ccf9f5e","reasons":["Too short: 5.0s (minimum 20s)"]}
+{"file":"silent.mp3","verdict":"reject","loudness_lufs":-70,"peak_db":-99,"silence_s":40,"decode_ok":true,"duration_s":40.045714,"fingerprint":"124b8865d41a","reasons":["Silent or nearly silent: 40.0s of 40.0s below -50 dB, integrated loudness -70.0 LUFS"]}
+# nuvu-auditor end 2026-12-09T11:18:20.950Z
