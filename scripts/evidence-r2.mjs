@@ -22,7 +22,7 @@ const MOBILE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, is
 async function ctxAs(device, userId) {
   const ctx = await browser.newContext(device);
   if (userId) await ctx.addCookies([{ name: "nuvu_demo_user", value: userId, url: BASE }]);
-  await ctx.addInitScript(() => { try { localStorage.setItem("nuvu_install_dismissed", "1"); } catch {} }); // keep the banner out of page shots
+  await ctx.addInitScript(() => { try { localStorage.setItem("nuvu_install_dismissed", "1"); } catch { /* private mode */ } }); // keep the banner out of page shots
   return ctx;
 }
 async function shot(page, name, full = true) {
