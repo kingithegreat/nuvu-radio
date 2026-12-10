@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile, rename } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,6 +185,36 @@ export async function auditFile(file, meta = {}) {
 }
 function finiteOrNull(v) { return typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : v === -Infinity ? -99 : null; }
 
+// ---------- NR-14: HLS renditions (ffmpeg, here in the auditor — never in Vercel functions) ----------
+
+export const HLS = Object.freeze({ bitrate: "96k", segmentSeconds: 6, playlist: "index.m3u8" });
+
+/** Transcodes one file to VOD HLS (AAC 96k, 6 s fragmented-MP4 segments + init.mp4) in outDir. Returns the file names written. */
+export async function makeHls(file, outDir) {
+  await rm(outDir, { recursive: true, force: true });
+  await mkdir(outDir, { recursive: true });
+  await run("ffmpeg", ["-hide_banner", "-nostats", "-v", "error", "-y", "-i", file, "-vn", "-map_metadata", "-1",
+    "-c:a", "aac", "-b:a", HLS.bitrate, "-ac", "2", "-ar", "44100",
+    "-f", "hls", "-hls_time", String(HLS.segmentSeconds), "-hls_playlist_type", "vod",
+    "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
+    "-hls_segment_filename", path.join(outDir, "seg%03d.m4s"), path.join(outDir, HLS.playlist)], { timeoutMs: 600_000 });
+  const files = (await readdir(outDir)).sort();
+  if (!files.includes(HLS.playlist) || !files.includes("init.mp4") || !files.some((f) => f.endsWith(".m4s"))) throw new Error("ffmpeg produced no HLS output");
+  return files;
+}
+const hlsEligible = (v) => v.decode_ok && v.verdict !== "reject";
+const hlsContentType = (f) => (f.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "audio/mp4");
+
+/** Static HLS for the bundled test audio: public/test-audio/*.mp3 -> public/test-audio/hls/<name>/. */
+export async function makeTestHls(publicTestAudioDir, { log = console.log, only = /^nuvu-test-0[1-6]\.mp3$/ } = {}) {
+  const files = (await readdir(publicTestAudioDir)).filter((f) => only.test(f)).sort();
+  for (const f of files) {
+    const out = path.join(publicTestAudioDir, "hls", f.replace(/\.mp3$/, ""));
+    const written = await makeHls(path.join(publicTestAudioDir, f), out);
+    log(JSON.stringify({ file: f, hls: path.relative(publicTestAudioDir, out), files: written.length }));
+  }
+}
+
 // ---------- sources ----------
 
 /** Demo mode: audits pending tracks in the app's mock DB JSON (.data/mock-db.json). Never touches status. */
@@ -202,6 +232,13 @@ export async function auditMockDb(dbPath, { repoRoot = process.cwd(), log = cons
     const row = { id: crypto.randomUUID(), track_id: t.id, created_at: new Date().toISOString(), ...v };
     db.verdicts.push(row);
     out.push(row);
+    if (hlsEligible(v) && !t.hls_path && !t.storage_path.startsWith("test-audio/")) {
+      try {
+        await makeHls(file, path.join(repoRoot, ".data", "storage", "hls", t.id));
+        t.hls_path = `hls/${t.id}/${HLS.playlist}`;
+        t.hls_ready_at = new Date().toISOString();
+      } catch (e) { log(JSON.stringify({ track_id: t.id, hls_error: String(e?.message ?? e) })); }
+    }
     log(JSON.stringify({ at: row.created_at, track_id: t.id, title: t.title, verdict: v.verdict, loudness_lufs: v.loudness_lufs, peak_db: v.peak_db, silence_s: v.silence_s, decode_ok: v.decode_ok, fingerprint: v.fingerprint?.fingerprint_sha256?.slice(0, 12) ?? v.fingerprint?.error, reasons: v.reasons, status_after: t.status }));
   }
   const tmp = dbPath + ".auditor.tmp";
@@ -210,8 +247,13 @@ export async function auditMockDb(dbPath, { repoRoot = process.cwd(), log = cons
   return out;
 }
 
-/** Supabase mode: service-role client pulls pending tracks without an auditor verdict, downloads, audits, writes verdicts. */
-export async function auditSupabase({ log = console.log } = {}) {
+/**
+ * Supabase mode (NR-13): the service-role key is read from THIS machine's env only (never committed, never in the
+ * web app). Pulls pending tracks without an auditor verdict, downloads, audits, writes verdicts, then (NR-14) makes
+ * HLS with ffmpeg, uploads it to <bucket>/hls/<track_id>/ and sets tracks.hls_path. Never changes status.
+ * With hlsBackfill, also makes HLS for approved tracks that don't have it yet.
+ */
+export async function auditSupabase({ log = console.log, hlsBackfill = false } = {}) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase mode needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (values are never printed)");
@@ -231,10 +273,40 @@ export async function auditSupabase({ log = console.log } = {}) {
       const v = await auditFile(file, t);
       const { metrics: _m, ...row } = v;
       const ins = await sb.from("verdicts").insert({ track_id: t.id, ...row });
-      log(JSON.stringify({ track_id: t.id, title: t.title, verdict: v.verdict, reasons: v.reasons, written: !ins.error }));
+      const hls = hlsEligible(v) ? await uploadHls(sb, bucket, t.id, file, work) : "skipped (rejected)";
+      log(JSON.stringify({ at: new Date().toISOString(), track_id: t.id, title: t.title, verdict: v.verdict, loudness_lufs: v.loudness_lufs, peak_db: v.peak_db,
+        silence_s: v.silence_s, decode_ok: v.decode_ok, reasons: v.reasons, written: !ins.error, write_error: ins.error?.message, hls, status_after: t.status }));
+    }
+    if (hlsBackfill) {
+      const { data: live, error: e2 } = await sb.from("tracks").select("id,storage_path").eq("status", "approved").is("hls_path", null).is("takedown_at", null);
+      if (e2) throw e2;
+      for (const t of live ?? []) {
+        if (t.storage_path.startsWith("test-audio/")) continue;
+        const dl = await sb.storage.from(bucket).download(t.storage_path);
+        if (dl.error) { log(JSON.stringify({ track_id: t.id, error: "download failed: " + dl.error.message })); continue; }
+        const file = path.join(work, t.id + ".mp3");
+        await writeFile(file, Buffer.from(await dl.data.arrayBuffer()));
+        log(JSON.stringify({ track_id: t.id, backfill: true, hls: await uploadHls(sb, bucket, t.id, file, work) }));
+      }
     }
   } finally {
     await rm(work, { recursive: true, force: true });
+  }
+}
+
+async function uploadHls(sb, bucket, trackId, file, work) {
+  try {
+    const out = path.join(work, "hls-" + trackId);
+    const files = await makeHls(file, out);
+    for (const f of files) {
+      const up = await sb.storage.from(bucket).upload(`hls/${trackId}/${f}`, await readFile(path.join(out, f)), { contentType: hlsContentType(f), upsert: true });
+      if (up.error) throw new Error(`upload ${f}: ${up.error.message}`);
+    }
+    const upd = await sb.from("tracks").update({ hls_path: `hls/${trackId}/${HLS.playlist}`, hls_ready_at: new Date().toISOString() }).eq("id", trackId);
+    if (upd.error) throw new Error(upd.error.message);
+    return `ok (${files.length} files)`;
+  } catch (e) {
+    return "failed: " + String(e?.message ?? e); // MP3 fallback keeps working
   }
 }
 
@@ -258,13 +330,14 @@ if (isMain) {
   const log = (line) => console.log(line);
   console.log(`# nuvu-auditor start ${new Date().toISOString()} · acoustid_lookup=off · auto_approve=never`);
   try {
-    if (args.includes("--supabase")) await auditSupabase({ log });
+    if (args.includes("--supabase")) await auditSupabase({ log, hlsBackfill: args.includes("--hls-backfill") });
+    else if (get("--test-hls")) await makeTestHls(path.resolve(get("--test-hls")), { log });
     else if (get("--mock-db")) {
       const p = path.resolve(get("--mock-db"));
       if (!existsSync(p)) throw new Error(`mock db not found: ${p} (start the app in demo mode first)`);
       await auditMockDb(p, { repoRoot: path.resolve(get("--root") || "."), log });
     } else if (get("--dir")) await auditDir(path.resolve(get("--dir")), { log });
-    else { console.log("usage: audit.mjs --dir <folder> | --mock-db .data/mock-db.json [--root .] | --supabase"); process.exitCode = 2; }
+    else { console.log("usage: audit.mjs --dir <folder> | --mock-db .data/mock-db.json [--root .] | --supabase [--hls-backfill] | --test-hls public/test-audio"); process.exitCode = 2; }
   } catch (e) {
     console.error("auditor error:", e?.message ?? e);
     process.exitCode = 1;

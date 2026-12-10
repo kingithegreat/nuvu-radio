@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, copyFileSync } from "node:fs";
 import path from "node:path";
-import { auditFile as auditFileRaw, auditMockDb, decide, hasBinary } from "../src/audit.mjs";
+import { auditFile as auditFileRaw, auditMockDb, decide, hasBinary, makeHls } from "../src/audit.mjs";
 
 type Audit = {
   verdict: string; reasons: string[]; tags: string[]; decode_ok: boolean;
@@ -91,5 +91,20 @@ describe.skipIf(!ffmpeg)("A6: auditor on real files (ffmpeg + fpcalc)", () => {
     expect(after.verdicts.find((v: { track_id: string }) => v.track_id === "t-silent").verdict).toBe("reject");
     // second run is idempotent
     expect(await auditMockDb(dbPath, { repoRoot: appRoot, log: () => {} })).toHaveLength(0);
+  });
+});
+
+describe.skipIf(!ffmpeg)("NR-14 HLS step (ffmpeg in the auditor)", () => {
+  it("makes a VOD fMP4 HLS rendition (playlist + init + 6 s segments) that ffprobe can read", async () => {
+    const out = path.join(work, "hls-test");
+    const files = (await makeHls(path.join(root, "public/test-audio/nuvu-test-01.mp3"), out)) as string[];
+    expect(files).toContain("index.m3u8");
+    expect(files).toContain("init.mp4");
+    const playlist = readFileSync(path.join(out, "index.m3u8"), "utf8");
+    expect(playlist).toMatch(/#EXT-X-PLAYLIST-TYPE:VOD/);
+    expect(playlist).toMatch(/#EXT-X-TARGETDURATION:6/);
+    expect(playlist).toMatch(/#EXT-X-ENDLIST/);
+    const probe = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0", path.join(out, "index.m3u8")]).toString().trim();
+    expect(new Set(probe.split(/\s+/).filter(Boolean))).toEqual(new Set(["aac"]));
   });
 });

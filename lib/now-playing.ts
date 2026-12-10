@@ -5,7 +5,8 @@ import type { NowPlaying, PublicTrack, TrackWithArtist } from "./types";
 
 export function toPublic(t: TrackWithArtist): PublicTrack {
   return { id: t.id, title: t.title, genre: t.genre, duration_s: Number(t.duration_s ?? 0), is_test_audio: t.is_test_audio,
-    artist: { name: t.artist.name, slug: t.artist.slug }, audio_url: `/api/audio/${t.id}` };
+    artist: { name: t.artist.name, slug: t.artist.slug }, audio_url: `/api/audio/${t.id}`,
+    hls_url: t.hls_path ? (t.hls_path.startsWith("test-audio/") ? "/" + t.hls_path : `/api/hls/${t.id}/index.m3u8`) : null };
 }
 
 export async function getNowPlaying(repo: Repo, nowMs = Date.now()): Promise<NowPlaying> {

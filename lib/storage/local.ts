@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { dataDir } from "../data/paths";
 import { bundledTestAudio, type Playback, type StorageAdapter, type UploadTarget } from "./index";
@@ -32,6 +33,12 @@ export class LocalStorage implements StorageAdapter {
   readonly driver = "local" as const;
   async createUploadTarget(objectPath: string): Promise<UploadTarget> {
     return { method: "PUT", url: `/api/uploads/local/${signUploadToken(objectPath)}`, headers: { "content-type": "audio/mpeg" } };
+  }
+  async readText(objectPath: string): Promise<string | null> {
+    try { return await readFile(localObjectFile(objectPath), "utf8"); } catch { return null; }
+  }
+  async publicUrls(objectPaths: string[], _ttl: number, routeFor: (objectPath: string) => string): Promise<string[]> {
+    return objectPaths.map(routeFor);
   }
   async playback(objectPath: string): Promise<Playback> {
     const bundled = bundledTestAudio(objectPath);

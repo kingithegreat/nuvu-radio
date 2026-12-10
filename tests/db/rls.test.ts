@@ -127,8 +127,9 @@ describe.skipIf(!dbAvailable)("RLS (Postgres)", () => {
     expect((await as(db, ARTIST_B, () => db.query("select 1 from verdicts where track_id = $1", [B_PENDING]))).rowCount).toBe(1);
   });
 
-  it("anonymous play logging works for public tracks only", async () => {
-    expect((await as(db, null, () => db.query("insert into plays (track_id, client_hash) values ($1, 'abc')", [A_TRACK]))).rowCount).toBe(1);
-    await expect(as(db, null, () => db.query("insert into plays (track_id) values ($1)", [LONGWHITE_TRACK]))).rejects.toThrow(/row-level security/);
+  it("anonymous play logging works for public tracks only (via record_play; direct inserts revoked in R2)", async () => {
+    expect((await as(db, null, () => db.query("select record_play($1, 'abc') as ok", [A_TRACK]))).rows[0].ok).toBe(true);
+    expect((await as(db, null, () => db.query("select record_play($1, 'abc') as ok", [LONGWHITE_TRACK]))).rows[0].ok).toBe(false);
+    await expect(as(db, null, () => db.query("insert into plays (track_id) values ($1)", [A_TRACK]))).rejects.toThrow(/permission denied/);
   });
 });

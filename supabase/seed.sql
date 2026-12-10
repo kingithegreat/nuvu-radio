@@ -20,3 +20,7 @@ insert into public.tracks (id, artist_id, title, genre, duration_s, storage_path
   ('a0000000-0000-4000-8000-000000000006', '11111111-1111-4111-8111-111111111111', 'Pulse Check (Test Audio)',    'Drill',      46, 'test-audio/nuvu-test-06.mp3', 'approved', false, null, true, true),
   ('a0000000-0000-4000-8000-000000000007', '22222222-2222-4222-8222-222222222222',   'Placeholder Tone (Test Audio)', 'Hip-hop',  40, 'test-audio/nuvu-test-07.mp3', 'approved', false, null, true, true)
 on conflict (id) do nothing;
+
+-- NR-14: static HLS renditions of the bundled test audio (public/test-audio/hls, made by the auditor's ffmpeg step).
+update public.tracks set hls_path = 'test-audio/hls/nuvu-test-0' || right(id::text, 1) || '/index.m3u8', hls_ready_at = now()
+  where is_test_audio and storage_path like 'test-audio/%' and artist_id = '11111111-1111-4111-8111-111111111111';

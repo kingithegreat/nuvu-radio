@@ -1,11 +1,10 @@
 // Supabase-mode repo. All user-facing reads/writes go through the user's session, so Postgres RLS enforces the rules.
-// NOTE: written against the migrations in supabase/; not yet exercised against a live project (Supabase account pending).
-import { buildSchedule } from "../schedule-builder";
+// Exercised end to end against a local Supabase stack (supabase start) by scripts/e2e-supabase.mjs, locally and in CI.
 import { getStorage } from "../storage";
 import { supabaseServer } from "../supabase/server";
 import type { Artist, PendingItem, SearchHit, Track, TrackWithArtist, Verdict, Viewer } from "../types";
 import { slugify, type ValidUpload } from "../validation";
-import { RepoError, type AdminAction, type BuildResult, type Repo, type StationData } from "./repo";
+import { NIGHTLY, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
 
 const TRACK_WITH_ARTIST = "*, artist:artists!inner(id,name,slug,published)";
 function fail(error: { message: string } | null, status = 500): asserts error is null {
@@ -44,9 +43,15 @@ export class SupabaseRepo implements Repo {
     const sb = await supabaseServer();
     const { data: latest } = await sb.from("schedule").select("build_id").order("built_at", { ascending: false }).limit(1).maybeSingle();
     if (!latest) return { slots: [], tracks: new Map(), buildId: null };
-    const { data, error } = await sb.from("schedule").select(`track_id, starts_at, ends_at, track:tracks!inner(${TRACK_WITH_ARTIST})`)
-      .or(`build_id.eq.${latest.build_id},ends_at.gt.${new Date().toISOString()}`).order("starts_at").limit(1000);
+    const cols = `track_id, starts_at, ends_at, track:tracks!inner(${TRACK_WITH_ARTIST})`;
+    // Upcoming window first (a nightly build can hold ~2k short slots; PostgREST caps rows at 1000).
+    let { data, error } = await sb.from("schedule").select(cols).gt("ends_at", new Date(Date.now() - 60_000).toISOString()).order("starts_at").limit(1000);
     fail(error);
+    if (!data?.length) {
+      // Build has run out (e.g. last night's cron failed): loop the latest build.
+      ({ data, error } = await sb.from("schedule").select(cols).eq("build_id", latest.build_id).order("starts_at").limit(1000));
+      fail(error);
+    }
     const tracks = new Map<string, TrackWithArtist>();
     const slots = [];
     for (const row of (data ?? []) as unknown as { track_id: string; starts_at: string; ends_at: string; track: TrackWithArtist }[]) {
@@ -113,25 +118,22 @@ export class SupabaseRepo implements Repo {
   }
   async buildSchedule(viewer: Viewer, opts: { hours?: number; noRepeatWithin?: number } = {}): Promise<BuildResult> {
     if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    // Same SQL builder pg_cron runs nightly (security definer, admin-checked, one transaction).
     const sb = await supabaseServer();
-    const now = new Date();
-    const { data: onAir } = await sb.from("schedule").select("ends_at").lte("starts_at", now.toISOString()).gt("ends_at", now.toISOString()).limit(1).maybeSingle();
-    const startAt = onAir ? Date.parse(onAir.ends_at) : now.getTime();
-    const { data: live, error } = await sb.from("tracks").select(TRACK_WITH_ARTIST).eq("status", "approved").is("takedown_at", null);
-    fail(error);
-    const usable = ((live ?? []) as TrackWithArtist[]).filter((t) => t.artist.published && (t.duration_s ?? 0) > 0);
-    const hours = Math.min(Math.max(opts.hours ?? 6, 1), 12);
-    const slots = buildSchedule(usable.map((t) => ({ id: t.id, genre: t.genre, duration_s: Number(t.duration_s) })),
-      { startAtMs: startAt, durationMs: hours * 3_600_000, noRepeatWithin: opts.noRepeatWithin ?? 4, seed: Math.floor(startAt / 1000) });
-    const buildId = crypto.randomUUID();
-    const del = await sb.from("schedule").delete().gte("starts_at", new Date(startAt).toISOString());
-    fail(del.error, 403);
-    const ins = await sb.from("schedule").insert(slots.map((s) => ({ track_id: s.track_id, starts_at: new Date(s.starts_at_ms).toISOString(), ends_at: new Date(s.ends_at_ms).toISOString(), build_id: buildId })));
-    fail(ins.error, 403);
-    return { build_id: buildId, slots: slots.length, tracks: usable.length, starts_at: new Date(startAt).toISOString(), ends_at: new Date(slots.at(-1)?.ends_at_ms ?? startAt).toISOString() };
+    const { data, error } = await sb.rpc("build_daily_schedule", { p_hours: Math.min(Math.max(opts.hours ?? NIGHTLY.hours, 1), 48),
+      p_no_repeat: opts.noRepeatWithin ?? NIGHTLY.noRepeatWithin, p_min_gap_minutes: NIGHTLY.minGapMinutes, p_force: true, p_source: "admin" });
+    fail(error, 403);
+    const r = data as { build_id: string; slots: number; tracks: number; starts_at: string; ends_at: string };
+    return { build_id: r.build_id, slots: r.slots, tracks: r.tracks, starts_at: r.starts_at, ends_at: r.ends_at };
+  }
+  async runNightlyBuild(): Promise<NightlyResult> {
+    // In Supabase mode the nightly build is a pg_cron job inside Postgres ('nuvu-nightly-schedule', 11:05 UTC).
+    // The web app holds no service-role key, so it cannot (and does not need to) trigger it.
+    return { status: "delegated", detail: "pg_cron job nuvu-nightly-schedule runs public.build_daily_schedule() daily at 11:05 UTC" };
   }
   async recordPlay(trackId: string, clientHash: string | null) {
     const sb = await supabaseServer();
-    await sb.from("plays").insert({ track_id: trackId, client_hash: clientHash?.slice(0, 64) ?? null });
+    const { data, error } = await sb.rpc("record_play", { p_track: trackId, p_client: clientHash });
+    return !error && data === true;
   }
 }

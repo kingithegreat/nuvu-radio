@@ -1,6 +1,7 @@
-// Schedule builder (NR-5): genre balance + no repeat within N tracks. Pure + deterministic for a given seed.
+// Schedule builder (NR-5 / NR-15): genre balance + no repeat within N tracks (hard) + no repeat within M minutes
+// (best effort: only broken when the catalogue is too small to fill the gap). Pure + deterministic for a given seed.
 export interface BuildTrack { id: string; genre: string | null; duration_s: number }
-export interface BuildOptions { startAtMs: number; durationMs: number; noRepeatWithin?: number; seed?: number }
+export interface BuildOptions { startAtMs: number; durationMs: number; noRepeatWithin?: number; minGapMinutes?: number; seed?: number }
 export interface BuiltSlot { track_id: string; starts_at_ms: number; ends_at_ms: number }
 
 function mulberry32(seed: number) {
@@ -23,6 +24,8 @@ export function buildSchedule(tracks: BuildTrack[], opts: BuildOptions): BuiltSl
   const genres = new Set(usable.map(genreKey));
   const genrePlays = new Map<string, number>();
   const trackPlays = new Map<string, number>();
+  const lastStart = new Map<string, number>();
+  const gapMs = Math.max(0, opts.minGapMinutes ?? 0) * 60_000;
   const history: BuildTrack[] = [];
   const slots: BuiltSlot[] = [];
   let t = opts.startAtMs;
@@ -36,13 +39,15 @@ export function buildSchedule(tracks: BuildTrack[], opts: BuildOptions): BuiltSl
     for (const c of candidates) {
       const g = genreKey(c);
       const score = (genrePlays.get(g) ?? 0) * 10 + (trackPlays.get(c.id) ?? 0) * 3
-        + (genres.size > 1 && g === lastGenre ? 1000 : 0) + rand();
+        + (genres.size > 1 && g === lastGenre ? 1000 : 0)
+        + (gapMs > 0 && lastStart.has(c.id) && t - lastStart.get(c.id)! < gapMs ? 100_000 : 0) + rand();
       if (score < bestScore) { bestScore = score; best = c; }
     }
     const pick = best!;
     const dur = Math.round(pick.duration_s * 1000);
     slots.push({ track_id: pick.id, starts_at_ms: t, ends_at_ms: t + dur });
     history.push(pick);
+    lastStart.set(pick.id, t);
     genrePlays.set(genreKey(pick), (genrePlays.get(genreKey(pick)) ?? 0) + 1);
     trackPlays.set(pick.id, (trackPlays.get(pick.id) ?? 0) + 1);
     t += dur;

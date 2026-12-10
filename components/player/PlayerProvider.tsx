@@ -18,7 +18,17 @@ export const usePlayer = () => {
   return v;
 };
 
-declare global { interface Window { __nuvu?: { trackId: string | null; audioTime: number | null; expected: number | null; resyncs: number; playing: boolean } } }
+export type Source = "mp3" | "hls-native" | "hls.js" | "mp3-fallback";
+declare global { interface Window { __nuvu?: { trackId: string | null; audioTime: number | null; expected: number | null; resyncs: number; playing: boolean; source: Source | null; ondemandId: string | null } } }
+type HlsLike = { destroy(): void };
+
+/** Test/debug override: localStorage nuvu_hls = "js" | "native" | "off" (MP3 only). */
+function hlsPreference(): "auto" | "js" | "native" | "off" {
+  try { const v = localStorage.getItem("nuvu_hls"); return v === "js" || v === "off" || v === "native" ? v : "auto"; } catch { return "auto"; }
+}
+function logPlay(trackId: string) {
+  fetch("/api/plays", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ track_id: trackId, client: clientId() }) }).catch(() => {});
+}
 
 function clientId() {
   try {
@@ -45,6 +55,10 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
   const modeRef = useRef(mode); modeRef.current = mode;
   const playingRef = useRef(playing); playingRef.current = playing;
   const fetching = useRef(false);
+  const hls = useRef<HlsLike | null>(null);
+  const fallbackRef = useRef<(() => void) | null>(null);
+  const source = useRef<Source | null>(null);
+  const detachHls = useCallback(() => { hls.current?.destroy(); hls.current = null; }, []);
 
   const serverNow = useCallback(() => Date.now() + skewRef.current, []);
   const expected = useCallback(() => {
@@ -72,6 +86,8 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
 
   const loadLive = useCallback((cur: NonNullable<NowPlaying["current"]>) => {
     const a = audio.current!;
+    detachHls();
+    source.current = "mp3"; // live uses progressive MP3: byte-accurate seeking keeps every listener on the shared clock
     loadedId.current = cur.id;
     setLoading(true);
     a.src = cur.audio_url;
@@ -88,8 +104,8 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     a.addEventListener("loadedmetadata", seek);
     a.addEventListener("playing", settle);
     a.load();
-    fetch("/api/plays", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ track_id: cur.id, client: clientId() }) }).catch(() => {});
-  }, [expected]);
+    logPlay(cur.id);
+  }, [expected, detachHls]);
 
   useEffect(() => {
     const a = new Audio();
@@ -99,7 +115,10 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
       if (modeRef.current === "live") refresh();
       else setPlaying(false);
     };
-    const onError = () => { setLoading(false); setMessage("Couldn't load that track"); };
+    const onError = () => {
+      if (source.current === "hls-native" && fallbackRef.current) { fallbackRef.current(); return; }
+      setLoading(false); setMessage("Couldn't load that track");
+    };
     a.addEventListener("ended", onEnded);
     a.addEventListener("error", onError);
     refresh();
@@ -124,7 +143,7 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
       } else if (a) {
         setPosition(a.currentTime);
       }
-      window.__nuvu = { trackId: modeRef.current === "live" ? cur?.id ?? null : null, audioTime: a && a.src ? a.currentTime : null, expected: cur ? exp : null, resyncs: resyncs.current, playing: playingRef.current };
+      window.__nuvu = { trackId: modeRef.current === "live" ? cur?.id ?? null : null, audioTime: a && a.src ? a.currentTime : null, expected: cur ? exp : null, resyncs: resyncs.current, playing: playingRef.current, source: source.current, ondemandId: modeRef.current === "ondemand" ? loadedId.current : null };
     }, 500);
     return () => window.clearInterval(id);
   }, [expected, refresh, serverNow]);
@@ -156,11 +175,42 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     setMode("ondemand");
     setOndemand(t);
     loadedId.current = t.id;
-    a.src = t.audio_url;
-    a.currentTime = 0;
+    detachHls();
     setLoading(true);
-    a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); });
-  }, []);
+    const start = () => a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); });
+    // NR-14: HLS first (native where the browser has it, hls.js elsewhere); progressive MP3 if HLS fails.
+    const fallback = () => {
+      if (loadedId.current !== t.id || source.current === "mp3-fallback") return;
+      detachHls();
+      source.current = "mp3-fallback";
+      fallbackRef.current = null;
+      a.src = t.audio_url;
+      start();
+    };
+    fallbackRef.current = fallback;
+    const pref = hlsPreference();
+    const native = () => { source.current = "hls-native"; a.src = t.hls_url!; start(); };
+    const canNative = Boolean(a.canPlayType("application/vnd.apple.mpegurl"));
+    // hls.js wherever Media Source Extensions exist (Chrome/Edge/Firefox/Android, desktop Safari): Chrome 156's new
+    // built-in HLS failed on signed cross-origin fMP4 playlists in testing. Native HLS where MSE is missing (older iPhone
+    // Safari). Progressive MP3 if neither works or the stream errors.
+    if (!t.hls_url || pref === "off") { source.current = "mp3"; a.src = t.audio_url; start(); }
+    else if (pref === "native") { if (canNative) native(); else fallback(); }
+    else {
+      void import("hls.js").then(({ default: Hls }) => {
+        if (loadedId.current !== t.id) return;
+        if (!Hls.isSupported()) return canNative && pref !== "js" ? native() : fallback();
+        const h = new Hls({ maxBufferLength: 30 });
+        hls.current = h;
+        source.current = "hls.js";
+        h.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fallback(); });
+        h.on(Hls.Events.MANIFEST_PARSED, () => start());
+        h.loadSource(t.hls_url!);
+        h.attachMedia(a);
+      }).catch(fallback);
+    }
+    logPlay(t.id);
+  }, [detachHls]);
 
   const backToLive = useCallback(() => { setMode("live"); setOndemand(null); setPlaying(false); loadedId.current = null; setTimeout(() => toggleLive(), 0); }, [toggleLive]);
   const stop = useCallback(() => { audio.current?.pause(); setPlaying(false); }, []);
