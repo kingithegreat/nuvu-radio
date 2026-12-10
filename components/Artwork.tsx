@@ -5,7 +5,11 @@ function hash(s: string) {
 }
 
 /** Generated cover art (no image downloads): gradient + rings, unique per track/artist. */
-export function Artwork({ seed, label, size = "md", spinning = false }: { seed: string; label?: string; size?: "sm" | "md" | "lg" | "xl"; spinning?: boolean }) {
+export function Artwork({ seed, label, size = "md", spinning = false, src = null }: { seed: string; label?: string; size?: "sm" | "md" | "lg" | "xl"; spinning?: boolean; src?: string | null }) {
+  if (src) {
+    // Plain <img>: artist artwork comes from the public Supabase bucket; skipping next/image avoids image-optimisation quota.
+    return <span className={`art art-${size} art-img`} aria-hidden="true"><img src={src} alt="" loading="lazy" decoding="async" /></span>;
+  }
   const h = hash(seed);
   const h1 = h % 360;
   const h2 = (h1 + 60 + ((h >> 9) % 120)) % 360;

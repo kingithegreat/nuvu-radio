@@ -180,6 +180,82 @@ try {
   check("NR-14.play", "artist page plays HLS via hls.js (MSE browsers) and falls back to progressive MP3 when HLS fails",
     auto.source === "hls.js" && fb.source === "mp3-fallback", { auto: auto.source, audio_time_s: auto.audioTime, blocked_hls: fb.source, chrome_native_hls_info_only: nativeTry.source });
 
+  // ---------- NR-17: profile editing (UI) + RLS ----------
+  const png = path.join(work, "artwork.png");
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "gradients=s=512x512:c0=0x7c4dff:c1=0x00e5ff:seed=7", "-frames:v", "1", png]);
+  await pageA.goto(`${BASE}/me/profile`);
+  await pageA.fill("#bio", "E2E bio: generated test audio only.");
+  await pageA.fill("#s-instagram", "https://instagram.com/nuvu-e2e");
+  await pageA.getByRole("button", { name: /save profile/i }).click();
+  await pageA.getByText("Profile saved.").waitFor();
+  await pageA.setInputFiles("#artwork", png);
+  await pageA.getByText("Artwork updated.").waitFor({ timeout: 15000 });
+  const [prof] = await q("select bio, socials, artwork_url from artists where owner_id = $1", [userA.id]);
+  const artOk = prof.artwork_url ? (await fetch(prof.artwork_url)).headers.get("content-type") : null;
+  const hijack = await sbB.from("artists").update({ bio: "hijacked" }).eq("owner_id", userA.id).select("id");
+  const [prof2] = await q("select bio from artists where owner_id = $1", [userA.id]);
+  check("NR-17.profile", "artist edits bio/socials/artwork in the UI (artwork in the public bucket); artist B can't edit it",
+    prof2.bio === "E2E bio: generated test audio only." && prof.socials.instagram === "https://instagram.com/nuvu-e2e" && artOk === "image/png" && (hijack.data ?? []).length === 0,
+    { artwork_url_host: prof.artwork_url ? new URL(prof.artwork_url).host + new URL(prof.artwork_url).pathname.split("/").slice(0, 6).join("/") : null, artwork_type: artOk, b_update_rows: hijack.data?.length ?? 0 });
+  await pageA.goto(`${BASE}/artist/${trackA.slug}`);
+  await shot(pageA, "r2-supabase-artist-profile-1440.png");
+
+  // ---------- NR-18: anonymous plays (deduped) + stats ----------
+  const anon = createClient(SB_URL, SB_ANON, { auth: { persistSession: false } });
+  const p1 = await anon.rpc("record_play", { p_track: trackA.id, p_client: "e2e-device-1" });
+  const p2 = await anon.rpc("record_play", { p_track: trackA.id, p_client: "e2e-device-1" });
+  const p3 = await anon.rpc("record_play", { p_track: trackA.id, p_client: "e2e-device-2" });
+  const raw = await anon.from("plays").insert({ track_id: trackA.id });
+  await pageA.goto(`${BASE}/me/stats`);
+  const statTotal = Number(await pageA.locator("[data-stat=total]").textContent());
+  const [pc] = await q("select count(*)::int n from plays where track_id = $1", [trackA.id]);
+  await shot(pageA, "r2-supabase-stats-1440.png");
+  check("NR-18.stats", "anonymous plays dedupe per device (10 min), raw inserts blocked, stats page shows per-track counts",
+    p1.data === true && p2.data === false && p3.data === true && Boolean(raw.error) && statTotal === pc.n && pc.n >= 2,
+    { first: p1.data, repeat_same_device: p2.data, other_device: p3.data, direct_insert: raw.error?.message, plays_in_db: pc.n, stats_page_total: statTotal });
+
+  // ---------- NR-20: takedown form -> row -> outbox -> admin one-click remove ----------
+  const ctxT = await browser.newContext();
+  const pageT = await ctxT.newPage();
+  await pageT.goto(`${BASE}/takedown?track=${encodeURIComponent(`${BASE}/track/${trackA.id}`)}`);
+  await pageT.fill("#claimant_name", "E2E Claimant");
+  await pageT.fill("#claimant_email", "claimant@e2e.nuvu.test");
+  await pageT.selectOption("#relationship", "owner");
+  await pageT.fill("#details", "E2E: this test tone is mine and not licensed.");
+  await pageT.locator("label.check input[type=checkbox]").check();
+  await pageT.getByRole("button", { name: /send takedown request/i }).click();
+  await pageT.getByText(/request received/i).waitFor();
+  const [tdr] = await q("select id, track_id, status from takedown_requests where claimant_email = 'claimant@e2e.nuvu.test' order by created_at desc limit 1");
+  const [ob] = await q("select to_address, status from outbox where related_id = $1", [tdr?.id]);
+  await pageAdm.goto(`${BASE}/admin`);
+  await pageAdm.getByRole("button", { name: "Remove track" }).first().click();
+  for (let i = 0; i < 20 && (await q("select status from takedown_requests where id = $1", [tdr.id]))[0].status === "open"; i++) await sleep(300);
+  const [tdAfter] = await q("select r.status, t.takedown_at is not null td, (select count(*)::int from schedule s where s.track_id = t.id and s.ends_at > now()) future from takedown_requests r join tracks t on t.id = r.track_id where r.id = $1", [tdr.id]);
+  const gone = await fetch(`${BASE}/api/audio/${trackA.id}`, { redirect: "manual" });
+  check("NR-20.takedown", "takedown form -> request row -> outbox row to the placeholder address (queued, not sent) -> one-click remove takes it off air",
+    tdr?.track_id === trackA.id && ob?.to_address === "takedown@nuvu-radio.invalid" && ob.status === "queued" && tdAfter.status === "removed" && tdAfter.td && tdAfter.future === 0 && gone.status === 404,
+    { matched: tdr?.track_id === trackA.id, outbox: ob, request_after: tdAfter?.status, future_slots: tdAfter?.future, audio_status: gone.status });
+
+  // ---------- NR-19: daily summary ----------
+  await pageAdm.goto(`${BASE}/admin`);
+  await pageAdm.getByRole("button", { name: "Generate now" }).click();
+  await pageAdm.getByText("Summary generated.").waitFor();
+  await pageAdm.reload();
+  const [sum] = await q("select summary_date, markdown from daily_summaries order by summary_date desc limit 1");
+  const jobs2 = await q("select jobname from cron.job where jobname = 'nuvu-daily-summary'");
+  await shot(pageAdm, "r2-supabase-admin-summary-takedown-1440.png");
+  check("NR-19.summary", "admin generates the daily summary (row + markdown); pg_cron job registered; no email sent",
+    Boolean(sum?.markdown?.includes("Nuvu Radio daily summary")) && jobs2.length === 1, { date: sum?.summary_date, first_line: sum?.markdown?.split("\n")[0], cron: jobs2[0]?.jobname });
+
+  // ---------- NR-22: share pages + OG images ----------
+  const [pubTrack] = await q("select id from tracks where status = 'approved' and takedown_at is null and is_test_audio and artist_id = '11111111-1111-4111-8111-111111111111' limit 1");
+  const trackPage = await (await fetch(`${BASE}/track/${pubTrack.id}`)).text();
+  const ogUrl = /<meta property="og:image" content="([^"]+)"/.exec(trackPage)?.[1];
+  const og = ogUrl ? await fetch(ogUrl.replace(/^https?:\/\/[^/]+/, BASE)) : null;
+  const lw = await fetch(`${BASE}/artist/longwhite420`);
+  check("NR-22.share", "track page has OG tags + a PNG share card; hidden artist stays 404", Boolean(ogUrl) && og?.headers.get("content-type") === "image/png" && lw.status === 404,
+    { og_image: ogUrl?.replace(/^https?:\/\/[^/]+/, ""), og_type: og?.headers.get("content-type"), longwhite_status: lw.status });
+
   // ---------- NR-16: Google sign-in redirect (stops at Google; needs Aden's OAuth client to finish) ----------
   const ctxG = await browser.newContext();
   const pageG = await ctxG.newPage();

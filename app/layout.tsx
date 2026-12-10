@@ -4,7 +4,9 @@ import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { PlayerBar } from "@/components/player/PlayerBar";
 import { PlayerProvider } from "@/components/player/PlayerProvider";
+import { InstallPrompt } from "@/components/InstallPrompt";
 import { ServiceWorker } from "@/components/ServiceWorker";
+import { siteUrl } from "@/lib/site";
 import { getRepo } from "@/lib/data/repo";
 import { getNowPlaying } from "@/lib/now-playing";
 import "./globals.css";
@@ -13,6 +15,8 @@ const display = Unbounded({ subsets: ["latin"], weight: ["500", "700"], variable
 const body = Manrope({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-body", display: "swap" });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl()),
+  openGraph: { siteName: "Nuvu Radio", type: "website" },
   title: "Nuvu Radio — live, independent, free",
   description: "Nuvu Radio (NOO-voo): one live station where everyone hears the same track at the same moment. New independent artists, free to listen, free to upload.",
   manifest: "/manifest.webmanifest",
@@ -35,6 +39,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Footer />
           <PlayerBar />
         </PlayerProvider>
+        <InstallPrompt />
         <ServiceWorker />
       </body>
     </html>

@@ -3,7 +3,11 @@ import path from "node:path";
 import { buildSchedule } from "../schedule-builder";
 import { getStorage } from "../storage";
 import { wordSimilarity, similarity } from "../trigram";
-import type { Artist, PendingItem, Profile, ScheduleRow, SearchHit, Track, TrackWithArtist, Verdict, Viewer } from "../types";
+import { mkdir, writeFile as writeFileAsync } from "node:fs/promises";
+import { TAKEDOWN_EMAIL } from "../config";
+import type { ProfilePatch } from "../profile";
+import { nzDayRange, renderSummaryMarkdown, UUID_RE, type SummaryData } from "../summary";
+import type { Artist, DailySummary, OutboxRow, PendingItem, Profile, ScheduleRow, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
 import { slugify, type ValidUpload } from "../validation";
 import { canSeeArtist, canSeeTrack, isPublicTrack } from "../visibility";
 import { dataDir } from "./paths";
@@ -15,6 +19,7 @@ interface MockDb {
   uploads: { id: string; track_id: string; uploader_id: string; original_filename: string; size_bytes: number; mime: string; created_at: string }[];
   verdicts: Verdict[]; schedule: ScheduleRow[]; plays: { id: number; track_id: string; played_at: string; client_hash: string | null }[];
   schedule_builds?: { build_date: string; build_id: string; slots: number; starts_at: string; ends_at: string; source: string; created_at: string }[];
+  takedown_requests?: TakedownRequest[]; outbox?: OutboxRow[]; daily_summaries?: DailySummary[];
 }
 
 const DEFAULT_HOURS = 6;
@@ -71,7 +76,7 @@ function insertBuild(db: MockDb, startAtMs: number, hours: number, noRepeatWithi
 
 function requireAdmin(v: Viewer) { if (v.role !== "admin") throw new RepoError("admin only", 403); }
 
-export class MockRepo implements Repo {
+class MockRepoBase {
   readonly mode = "demo" as const;
 
   async listPublicArtists() {
@@ -222,3 +227,113 @@ export class MockRepo implements Repo {
 }
 
 export function demoUsers() { return DEMO_USERS; }
+
+function takedownTrack(db: MockDb, t: Track, reason: string) {
+  t.status = "rejected"; t.takedown_at = new Date().toISOString(); t.rejection_reason = `takedown: ${reason}`;
+  db.schedule = db.schedule.filter((s) => !(s.track_id === t.id && Date.parse(s.ends_at) > Date.now()));
+}
+
+export class MockRepo extends MockRepoBase implements Repo {
+  async getMyArtist(viewer: Viewer) {
+    return load().artists.find((a) => a.owner_id === viewer.id) ?? null;
+  }
+  async updateMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }) {
+    const db = load();
+    const a = db.artists.find((x) => x.owner_id === viewer.id);
+    if (!a) throw new RepoError("Upload a track first to create your artist profile", 404);
+    a.name = patch.name; a.bio = patch.bio; a.socials = patch.socials as Record<string, string>;
+    if (patch.artwork_url !== undefined) a.artwork_url = patch.artwork_url;
+    save(db);
+    return a;
+  }
+  async uploadArtwork(viewer: Viewer, bytes: Uint8Array, mime: string) {
+    const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+    const name = `artwork-${Date.now().toString(36)}.${ext}`;
+    const dir = path.join(dataDir(), "storage", "artwork", viewer.id);
+    await mkdir(dir, { recursive: true });
+    await writeFileAsync(path.join(dir, name), bytes);
+    return `/api/artwork/${viewer.id}/${name}`;
+  }
+  async myStats(viewer: Viewer) {
+    const db = load();
+    const artist = db.artists.find((a) => a.owner_id === viewer.id) ?? null;
+    if (!artist) return { artist, rows: [] };
+    const now = Date.now();
+    const rows: StatRow[] = db.tracks.filter((t) => t.artist_id === artist.id).map((t) => {
+      const ps = db.plays.filter((p) => p.track_id === t.id).map((p) => Date.parse(p.played_at));
+      return { track_id: t.id, title: t.title, status: t.status, plays_total: ps.length,
+        plays_7d: ps.filter((x) => x > now - 7 * 864e5).length, plays_30d: ps.filter((x) => x > now - 30 * 864e5).length };
+    }).sort((a, b) => b.plays_30d - a.plays_30d || a.title.localeCompare(b.title));
+    return { artist, rows };
+  }
+  async generateSummary(viewer: Viewer | "cron", date?: string) {
+    if (viewer !== "cron") requireAdmin(viewer);
+    const db = load();
+    const d = date ?? nzBuildDate();
+    const [from, to] = nzDayRange(d);
+    const inDay = (iso: string) => { const t = Date.parse(iso); return t >= from && t < to; };
+    const auditor: Record<string, number> = {};
+    db.verdicts.filter((v) => v.source === "auditor" && inDay(v.created_at)).forEach((v) => { auditor[v.verdict] = (auditor[v.verdict] ?? 0) + 1; });
+    const playsToday = db.plays.filter((p) => inDay(p.played_at));
+    const counts = new Map<string, number>();
+    playsToday.forEach((p) => counts.set(p.track_id, (counts.get(p.track_id) ?? 0) + 1));
+    const data: SummaryData = {
+      date: d,
+      uploads: db.tracks.filter((t) => inDay(t.created_at) && !t.is_test_audio).length,
+      pending: db.tracks.filter((t) => t.status === "pending").length,
+      approved_today: new Set(db.verdicts.filter((v) => v.source === "admin" && v.verdict === "approve" && inDay(v.created_at)).map((v) => v.track_id)).size,
+      rejected_today: new Set(db.verdicts.filter((v) => v.source === "admin" && v.verdict === "reject" && inDay(v.created_at)).map((v) => v.track_id)).size,
+      auditor, plays: playsToday.length,
+      takedowns_open: (db.takedown_requests ?? []).filter((r) => r.status === "open").length,
+      takedowns_new: (db.takedown_requests ?? []).filter((r) => inDay(r.created_at)).length,
+      schedule_built: (db.schedule_builds ?? []).some((b) => b.build_date === d),
+      live_tracks: db.tracks.filter((t) => isPublicTrack(t, artistOf(db, t))).length,
+      top_tracks: [...counts.entries()].map(([id, plays]) => ({ title: db.tracks.find((t) => t.id === id)?.title ?? id, plays }))
+        .sort((a, b) => b.plays - a.plays || a.title.localeCompare(b.title)).slice(0, 5),
+    };
+    const row: DailySummary = { summary_date: d, data: data as unknown as Record<string, unknown>, markdown: renderSummaryMarkdown(data), created_at: new Date().toISOString() };
+    db.daily_summaries = [row, ...(db.daily_summaries ?? []).filter((s) => s.summary_date !== d)];
+    save(db);
+    return row;
+  }
+  async listSummaries(viewer: Viewer, limit = 7) {
+    requireAdmin(viewer);
+    return [...(load().daily_summaries ?? [])].sort((a, b) => b.summary_date.localeCompare(a.summary_date)).slice(0, limit);
+  }
+  async submitTakedown(input: TakedownInput) {
+    const db = load();
+    const ref = input.track_ref.trim();
+    const byId = UUID_RE.exec(ref)?.[0]?.toLowerCase();
+    const match = db.tracks.find((t) => (byId ? t.id === byId : t.title.toLowerCase() === ref.toLowerCase()) && isPublicTrack(t, artistOf(db, t)));
+    const req: TakedownRequest = { ...input, id: crypto.randomUUID(), track_id: match?.id ?? null, status: "open", resolved_at: null, created_at: new Date().toISOString() };
+    (db.takedown_requests ??= []).push(req);
+    (db.outbox ??= []).push({ id: crypto.randomUUID(), to_address: TAKEDOWN_EMAIL, subject: `Takedown request: ${ref.slice(0, 120)}`,
+      body: `A takedown request was filed on Nuvu Radio.\n\nTrack: ${ref}\nMatched track id: ${match?.id ?? "none"}\nFrom: ${input.claimant_name} <${input.claimant_email}> (${input.relationship})\n\n${input.details}\n\nReview it in /admin (one-click remove).`,
+      kind: "takedown", related_id: req.id, status: "queued", created_at: req.created_at });
+    save(db);
+    return { id: req.id, track_id: req.track_id };
+  }
+  async listTakedowns(viewer: Viewer) {
+    requireAdmin(viewer);
+    const db = load();
+    const requests = [...(db.takedown_requests ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((r) => ({ ...r, track_title: r.track_id ? db.tracks.find((t) => t.id === r.track_id)?.title ?? null : null }));
+    return { requests, outbox: [...(db.outbox ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)) };
+  }
+  async resolveTakedown(viewer: Viewer, id: string, action: "remove" | "dismiss") {
+    requireAdmin(viewer);
+    const db = load();
+    const r = (db.takedown_requests ?? []).find((x) => x.id === id);
+    if (!r) throw new RepoError("request not found", 404);
+    if (action === "remove") {
+      const t = db.tracks.find((x) => x.id === r.track_id);
+      if (!t) throw new RepoError("request has no matched track", 409);
+      takedownTrack(db, t, `request ${id}`);
+      db.verdicts.push({ id: crypto.randomUUID(), track_id: t.id, source: "admin", verdict: "reject", loudness_lufs: null, peak_db: null, silence_s: null,
+        decode_ok: null, fingerprint: null, tags: [], reasons: [`takedown request ${id}`], created_at: new Date().toISOString() });
+      r.status = "removed";
+    } else r.status = "dismissed";
+    r.resolved_at = new Date().toISOString();
+    save(db);
+  }
+}

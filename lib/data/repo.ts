@@ -1,4 +1,5 @@
-import type { Artist, PendingItem, SearchHit, Track, TrackWithArtist, Verdict, Viewer } from "../types";
+import type { Artist, DailySummary, OutboxRow, PendingItem, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
+import type { ProfilePatch } from "../profile";
 import type { ValidUpload } from "../validation";
 import type { Slot } from "../station";
 import type { UploadTarget } from "../storage";
@@ -32,6 +33,19 @@ export interface Repo {
   recordPlay(trackId: string, clientHash: string | null): Promise<boolean>;
   /** NR-15 nightly build. Idempotent per NZ day; on failure the previous build keeps looping. */
   runNightlyBuild(opts?: { force?: boolean; buildDate?: string }): Promise<NightlyResult>;
+  // NR-17 profile
+  getMyArtist(viewer: Viewer): Promise<Artist | null>;
+  updateMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }): Promise<Artist>;
+  uploadArtwork(viewer: Viewer, bytes: Uint8Array, mime: string): Promise<string>;
+  // NR-18 stats
+  myStats(viewer: Viewer): Promise<{ artist: Artist | null; rows: StatRow[] }>;
+  // NR-19 daily summary
+  generateSummary(viewer: Viewer | "cron", date?: string): Promise<DailySummary>;
+  listSummaries(viewer: Viewer, limit?: number): Promise<DailySummary[]>;
+  // NR-20 takedowns
+  submitTakedown(input: TakedownInput): Promise<{ id: string; track_id: string | null }>;
+  listTakedowns(viewer: Viewer): Promise<{ requests: TakedownRequest[]; outbox: OutboxRow[] }>;
+  resolveTakedown(viewer: Viewer, id: string, action: "remove" | "dismiss"): Promise<void>;
 }
 
 export class RepoError extends Error {

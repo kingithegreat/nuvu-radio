@@ -14,6 +14,11 @@ export default async function Me() {
     <main className="container narrow">
       <h1 className="page-title">My tracks</h1>
       <p className="muted">Signed in as {viewer.displayName} ({viewer.role}). <Link href="/signin">Switch account</Link></p>
+      <nav aria-label="My account" className="chip-row">
+        <Link href="/me/profile" className="nav-chip">Edit profile</Link>
+        <Link href="/me/stats" className="nav-chip">Plays</Link>
+        <Link href="/upload" className="nav-chip">Upload</Link>
+      </nav>
       {tracks.length === 0 ? <p className="muted">No uploads yet. <Link href="/upload">Upload your first track</Link>.</p> : (
         <ul className="list">
           {tracks.map((t) => (

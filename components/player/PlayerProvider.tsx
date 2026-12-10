@@ -1,5 +1,6 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { pickLiveSource } from "@/lib/live";
 import { needsResync } from "@/lib/station";
 import type { NowPlaying, PublicTrack } from "@/lib/types";
 
@@ -18,7 +19,7 @@ export const usePlayer = () => {
   return v;
 };
 
-export type Source = "mp3" | "hls-native" | "hls.js" | "mp3-fallback";
+export type Source = "mp3" | "hls-native" | "hls.js" | "mp3-fallback" | "live-dj";
 declare global { interface Window { __nuvu?: { trackId: string | null; audioTime: number | null; expected: number | null; resyncs: number; playing: boolean; source: Source | null; ondemandId: string | null } } }
 type HlsLike = { destroy(): void };
 
@@ -151,7 +152,7 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
   // Auto-advance: when the schedule moves on while we're live, load the new track at its offset.
   useEffect(() => {
     const cur = np?.current;
-    if (mode === "live" && playing && cur && loadedId.current !== cur.id) loadLive(cur);
+    if (mode === "live" && playing && cur && loadedId.current !== cur.id && source.current !== "live-dj") loadLive(cur);
   }, [np, mode, playing, loadLive]);
 
   const toggleLive = useCallback(() => {
@@ -160,10 +161,17 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     if (modeRef.current === "live" && playingRef.current) { a.pause(); setPlaying(false); return; }
     setMode("live");
     setOndemand(null);
+    // NR-23 (design only, flag off by default): a live DJ stream would take over from the schedule here.
+    const live = pickLiveSource(process.env.NEXT_PUBLIC_LIVE_STREAM_URL);
+    if (live.kind === "live") {
+      detachHls(); source.current = "live-dj"; loadedId.current = "live-dj"; a.src = live.url;
+      a.play().then(() => setPlaying(true)).catch(() => setMessage("Tap play to tune in"));
+      return;
+    }
     const cur = npRef.current?.current;
     if (!cur) { setMessage("Nothing on air right now. The next track starts soon."); return; }
     loadLive(cur);
-  }, [loadLive]);
+  }, [loadLive, detachHls]);
 
   const playOnDemand = useCallback((t: PublicTrack) => {
     const a = audio.current!;
@@ -214,6 +222,26 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
 
   const backToLive = useCallback(() => { setMode("live"); setOndemand(null); setPlaying(false); loadedId.current = null; setTimeout(() => toggleLive(), 0); }, [toggleLive]);
   const stop = useCallback(() => { audio.current?.pause(); setPlaying(false); }, []);
+
+  // NR-21: Media Session (lock screen / notification / headset controls).
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    const t = mode === "ondemand" ? ondemand : np?.current ?? null;
+    ms.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist.name, album: mode === "live" ? "Nuvu Radio · Live" : "Nuvu Radio",
+      artwork: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" }] }) : null;
+    ms.playbackState = playing ? "playing" : t ? "paused" : "none";
+    const set = (a: MediaSessionAction, h: MediaSessionActionHandler | null) => { try { ms.setActionHandler(a, h); } catch { /* unsupported action */ } };
+    set("play", () => { if (modeRef.current === "live") toggleLive(); else audio.current?.play().then(() => setPlaying(true)).catch(() => {}); });
+    set("pause", () => { audio.current?.pause(); setPlaying(false); });
+    set("stop", () => { audio.current?.pause(); setPlaying(false); });
+    // Live radio can't seek or skip (everyone hears the same moment); on-demand can seek.
+    set("seekto", mode === "ondemand" ? (d) => { if (audio.current && d.seekTime != null) audio.current.currentTime = d.seekTime; } : null);
+    set("seekbackward", mode === "ondemand" ? () => { if (audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime - 10); } : null);
+    set("seekforward", mode === "ondemand" ? () => { if (audio.current) audio.current.currentTime += 10; } : null);
+    set("nexttrack", null);
+    set("previoustrack", null);
+  }, [np, mode, ondemand, playing, toggleLive]);
 
   const value = useMemo<PlayerState>(() => ({ np, skewMs, mode, playing, loading, position, ondemand, message, serverNow, toggleLive, playOnDemand, backToLive, stop }),
     [np, skewMs, mode, playing, loading, position, ondemand, message, serverNow, toggleLive, playOnDemand, backToLive, stop]);

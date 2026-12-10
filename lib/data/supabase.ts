@@ -2,7 +2,9 @@
 // Exercised end to end against a local Supabase stack (supabase start) by scripts/e2e-supabase.mjs, locally and in CI.
 import { getStorage } from "../storage";
 import { supabaseServer } from "../supabase/server";
-import type { Artist, PendingItem, SearchHit, Track, TrackWithArtist, Verdict, Viewer } from "../types";
+import type { ProfilePatch } from "../profile";
+import { UUID_RE } from "../summary";
+import type { Artist, DailySummary, OutboxRow, PendingItem, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
 import { slugify, type ValidUpload } from "../validation";
 import { NIGHTLY, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
 
@@ -135,5 +137,78 @@ export class SupabaseRepo implements Repo {
     const sb = await supabaseServer();
     const { data, error } = await sb.rpc("record_play", { p_track: trackId, p_client: clientHash });
     return !error && data === true;
+  }
+
+  // ---------- NR-17 profile (RLS: artists_update own row; guard trigger blocks owner/slug/published) ----------
+  async getMyArtist(viewer: Viewer) {
+    const { data } = await (await supabaseServer()).from("artists").select("*").eq("owner_id", viewer.id).limit(1).maybeSingle();
+    return (data as Artist | null) ?? null;
+  }
+  async updateMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }) {
+    const sb = await supabaseServer();
+    const row: Record<string, unknown> = { name: patch.name, bio: patch.bio, socials: patch.socials };
+    if (patch.artwork_url !== undefined) row.artwork_url = patch.artwork_url;
+    const { data, error } = await sb.from("artists").update(row).eq("owner_id", viewer.id).select("*").limit(1).maybeSingle();
+    fail(error, 400);
+    if (!data) throw new RepoError("Upload a track first to create your artist profile", 404);
+    return data as Artist;
+  }
+  async uploadArtwork(viewer: Viewer, bytes: Uint8Array, mime: string) {
+    const sb = await supabaseServer();
+    const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : "jpg";
+    const objectPath = `${viewer.id}/artwork-${Date.now().toString(36)}.${ext}`;
+    const { error } = await sb.storage.from("artwork").upload(objectPath, bytes, { contentType: mime, upsert: false });
+    fail(error, 403);
+    return sb.storage.from("artwork").getPublicUrl(objectPath).data.publicUrl;
+  }
+  // ---------- NR-18 stats ----------
+  async myStats(viewer: Viewer) {
+    const artist = await this.getMyArtist(viewer);
+    if (!artist) return { artist, rows: [] };
+    const { data, error } = await (await supabaseServer()).rpc("artist_track_stats", { p_artist: artist.id });
+    fail(error);
+    return { artist, rows: ((data ?? []) as StatRow[]).map((r) => ({ ...r, plays_7d: Number(r.plays_7d), plays_30d: Number(r.plays_30d), plays_total: Number(r.plays_total) })) };
+  }
+  // ---------- NR-19 daily summary ----------
+  async generateSummary(viewer: Viewer | "cron", date?: string) {
+    if (viewer === "cron" || viewer.role !== "admin") throw new RepoError("admin only (pg_cron generates it nightly)", 403);
+    const { data, error } = await (await supabaseServer()).rpc("generate_daily_summary", date ? { p_date: date } : {});
+    fail(error, 403);
+    const r = data as { summary_date: string; data: Record<string, unknown>; markdown: string };
+    return { summary_date: r.summary_date, data: r.data, markdown: r.markdown };
+  }
+  async listSummaries(viewer: Viewer, limit = 7) {
+    if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    const { data, error } = await (await supabaseServer()).from("daily_summaries").select("*").order("summary_date", { ascending: false }).limit(limit);
+    fail(error);
+    return (data ?? []) as DailySummary[];
+  }
+  // ---------- NR-20 takedowns ----------
+  async submitTakedown(input: TakedownInput) {
+    const sb = await supabaseServer();
+    const ref = input.track_ref.trim();
+    const byId = UUID_RE.exec(ref)?.[0]?.toLowerCase();
+    const found = byId ? await sb.from("tracks").select("id").eq("id", byId).maybeSingle() : await sb.from("tracks").select("id").ilike("title", ref.replace(/[%_]/g, "")).eq("status", "approved").limit(1).maybeSingle();
+    const track_id = (found.data as { id: string } | null)?.id ?? null;
+    const id = crypto.randomUUID();
+    const { error } = await sb.from("takedown_requests").insert({ id, track_id, ...input, track_ref: ref });
+    fail(error, 400);
+    return { id, track_id };
+  }
+  async listTakedowns(viewer: Viewer) {
+    if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    const sb = await supabaseServer();
+    const [r, o] = await Promise.all([
+      sb.from("takedown_requests").select("*, track:tracks(title)").order("created_at", { ascending: false }).limit(50),
+      sb.from("outbox").select("*").order("created_at", { ascending: false }).limit(50),
+    ]);
+    fail(r.error); fail(o.error);
+    const requests = ((r.data ?? []) as (TakedownRequest & { track: { title: string } | null })[]).map(({ track, ...x }) => ({ ...x, track_title: track?.title ?? null }));
+    return { requests, outbox: (o.data ?? []) as OutboxRow[] };
+  }
+  async resolveTakedown(viewer: Viewer, id: string, action: "remove" | "dismiss") {
+    if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    const { error } = await (await supabaseServer()).rpc("resolve_takedown", { p_request: id, p_action: action });
+    fail(error, 400);
   }
 }
