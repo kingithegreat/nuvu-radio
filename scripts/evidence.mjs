@@ -28,7 +28,7 @@ async function ctxAs(device, userId) {
 }
 async function shot(page, name, full = true) {
   // Full-page captures: dock the fixed player bar at the end of the page so it doesn't float mid-image.
-  if (full) await page.addStyleTag({ content: ".player-bar{position:static!important}body{padding-bottom:0!important}" }).catch(() => {});
+  if (full) await page.addStyleTag({ content: ".player-bar{position:static!important}.site-header{position:static!important}body{padding-bottom:0!important}" }).catch(() => {});
   await page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: full });
 }
 

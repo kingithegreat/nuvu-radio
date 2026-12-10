@@ -31,7 +31,7 @@ export function LiveHero() {
         <div className="hero-progress" role="progressbar" aria-label="Track progress" aria-valuemin={0} aria-valuemax={Math.round(cur?.duration_s ?? 0)} aria-valuenow={Math.round(pos)}>
           <span style={{ width: `${pct}%` }} />
         </div>
-        <p className="hero-times muted small"><span>{mmss(pos)}</span><span>{cur ? mmss(cur.duration_s) : "0:00"}</span></p>
+        <p className="hero-times muted small"><span suppressHydrationWarning>{mmss(pos)}</span><span>{cur ? mmss(cur.duration_s) : "0:00"}</span></p>
         <button className="btn btn-primary btn-lg" onClick={p.toggleLive}>
           {p.loading && p.mode === "live" ? <Spinner /> : livePlaying ? <PauseIcon /> : <PlayIcon />}
           {livePlaying ? "Pause" : "Tune in live"}
