@@ -233,4 +233,10 @@ export class SupabaseRepo implements Repo {
     const { error } = await (await supabaseServer()).rpc("resolve_takedown", { p_request: id, p_action: action });
     fail(error, 400);
   }
+  async updateUsername(viewer: Viewer, displayName: string) {
+    const sb = await supabaseServer();
+    const { data, error } = await sb.from("profiles").update({ display_name: displayName }).eq("id", viewer.id).select("display_name").single();
+    fail(error, 400);
+    return { displayName: (data as { display_name: string }).display_name };
+  }
 }

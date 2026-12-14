@@ -6,6 +6,7 @@ export function SignInPanel({ demoUsers, current, next, google = false, magicLin
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
   const [status, setStatus] = useState<string | null>(initialError);
   const demo = demoUsers.length > 0;
 
@@ -44,6 +45,11 @@ export function SignInPanel({ demoUsers, current, next, google = false, magicLin
       setStatus("Enter your email and a password (at least 6 characters) to create an account.");
       return;
     }
+    const chosen = username.trim();
+    if (chosen && (chosen.length < 2 || chosen.length > 40)) {
+      setStatus("Username must be between 2 and 40 characters.");
+      return;
+    }
     setStatus("Creating account…");
     const { supabaseBrowser } = await import("@/lib/supabase/browser");
     const { data, error } = await supabaseBrowser().auth.signUp({
@@ -53,6 +59,9 @@ export function SignInPanel({ demoUsers, current, next, google = false, magicLin
     });
     if (error) { setStatus(error.message || "Couldn't create account."); return; }
     if (data.session) {
+      if (chosen) {
+        await fetch("/api/me/username", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: chosen }) }).catch(() => {});
+      }
       router.push(next);
       router.refresh();
     } else {
@@ -88,6 +97,8 @@ export function SignInPanel({ demoUsers, current, next, google = false, magicLin
             <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
             <label htmlFor="password">Password</label>
             <input id="password" type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" placeholder="At least 6 characters" />
+            <label htmlFor="username">Username <span className="muted small">(for new accounts — optional)</span></label>
+            <input id="username" type="text" maxLength={40} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" placeholder="Your artist or listener name" />
             <div className="role-grid">
               <button className="btn btn-primary" type="submit">Sign in</button>
               <button className="btn btn-ghost" type="button" onClick={passwordSignUp}>Create account</button>

@@ -46,6 +46,7 @@ export interface Repo {
   submitTakedown(input: TakedownInput): Promise<{ id: string; track_id: string | null }>;
   listTakedowns(viewer: Viewer): Promise<{ requests: TakedownRequest[]; outbox: OutboxRow[] }>;
   resolveTakedown(viewer: Viewer, id: string, action: "remove" | "dismiss"): Promise<void>;
+  updateUsername(viewer: Viewer, displayName: string): Promise<{ displayName: string }>;
 }
 
 export class RepoError extends Error {

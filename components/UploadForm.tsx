@@ -63,7 +63,6 @@ export function UploadForm({ genres }: { genres: string[] }) {
 
   useEffect(() => {
     const d = loadDraft();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore form draft from sessionStorage on client mount
     if (d.title) setTitle(d.title);
     if (d.genre) setGenre(d.genre);
     if (typeof d.owner === "boolean") setOwner(d.owner);

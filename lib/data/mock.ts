@@ -345,4 +345,11 @@ export class MockRepo extends MockRepoBase implements Repo {
     r.resolved_at = new Date().toISOString();
     save(db);
   }
+  async updateUsername(viewer: Viewer, displayName: string) {
+    const db = load();
+    const p = db.profiles.find((x) => x.id === viewer.id);
+    if (p) p.display_name = displayName;
+    save(db);
+    return { displayName };
+  }
 }
