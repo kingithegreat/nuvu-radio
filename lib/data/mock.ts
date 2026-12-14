@@ -347,7 +347,7 @@ export class MockRepo extends MockRepoBase implements Repo {
   }
   async updateUsername(viewer: Viewer, displayName: string) {
     const db = load();
-    const p = db.profiles.find((x) => x.id === viewer.id);
+    const p = db.users.find((x) => x.id === viewer.id);
     if (p) p.display_name = displayName;
     save(db);
     return { displayName };
