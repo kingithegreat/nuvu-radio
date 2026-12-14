@@ -91,15 +91,24 @@ try {
 
   // ---------- upload to Supabase Storage through the UI ----------
   await pageA.goto(`${BASE}/upload`);
+  // R3: a listener sets up an artist profile first (onboarding), then lands back on /upload.
+  await pageA.waitForLoadState("networkidle");
+  if (new URL(pageA.url()).pathname === "/onboarding") {
+    await pageA.fill("#name", "E2E Artist " + stamp);
+    await pageA.locator("form:has(#name) button[type=submit]").click();
+    await pageA.waitForURL((u) => u.pathname === "/upload", { timeout: 20000 });
+  }
   await pageA.setInputFiles("#file", mp3);
   await pageA.fill("#title", "E2E Test Tone (Test Audio)");
   await pageA.selectOption("#genre", "Electronic");
-  await pageA.locator(".rights input[type=checkbox]").nth(0).check();
+  await pageA.locator(".rights input[type=checkbox]").nth(0).check(); // rights incl. samples, beats, vocals
+  await pageA.locator(".rights input[type=checkbox]").nth(1).check(); // 18+
+  await pageA.locator("input[name=explicit]").nth(1).check();        // clean
   await pageA.locator("input[name=ai]").nth(1).check();
   await pageA.selectOption("#rights-proof-type", "original");
   await pageA.fill("#rights-proof-note", "Generated original test tone created in CI for E2E verification.");
   await pageA.fill("#rights-signature", "E2E Artist A");
-  await pageA.locator(".rights input[type=checkbox]").nth(1).check();
+  await pageA.locator(".rights input[type=checkbox]").nth(2).check(); // licence + terms
   await pageA.getByRole("button", { name: /submit for review/i }).click();
   await pageA.getByText(/uploaded: pending review/i).waitFor({ timeout: 30000 });
   await shot(pageA, "r2-supabase-upload-pending-1440.png");
@@ -276,7 +285,7 @@ try {
 
   // ---------- R3 hardening: quota, takedown rate limit, storage-only-with-a-track, no client calls to internal functions ----------
   {
-    const body = { title: "R3 quota probe", genre: "Electronic", filename: "probe.mp3", mime: "audio/mpeg", size_bytes: 1000, duration_s: 30, rights_owner_ok: true, ai_made: "no", accept_licence: true, rights_proof_type: "original", rights_proof_note: "Generated original test tone created in CI for quota probe.", rights_signature: "E2E Artist A" };
+    const body = { title: "R3 quota probe", genre: "Electronic", filename: "probe.mp3", mime: "audio/mpeg", size_bytes: 1000, duration_s: 30, rights_owner_ok: true, ai_made: "no", accept_licence: true, age_confirmed: true, explicit: "no", rights_proof_type: "original", rights_proof_note: "Generated original test tone created in CI for quota probe.", rights_signature: "E2E Artist A" };
     const codes = [];
     let msg = "";
     for (let i = 0; i < 8 && !codes.includes(429); i++) {

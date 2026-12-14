@@ -19,8 +19,9 @@ export async function POST(req: Request) {
     if (!mime) return json({ error: "Use a PNG, JPEG or WebP image" }, 400);
     const repo = await getRepo();
     const me = await repo.getMyArtist(viewer);
-    if (!me) return json({ error: "Upload a track first to create your artist profile" }, 404);
     const url = await repo.uploadArtwork(viewer, bytes, mime);
+    // R3 onboarding: no artist profile yet, so return the stored image; it is attached when the profile is created.
+    if (!me) return json({ artwork_url: url, artist: null });
     const artist = await repo.updateMyArtist(viewer, { name: me.name, bio: me.bio, socials: me.socials, artwork_url: url });
     return json({ artwork_url: url, artist });
   } catch (e) {

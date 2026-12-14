@@ -4,6 +4,7 @@ import { MAX_PENDING_PER_ARTIST, MAX_TRACKS_PER_ARTIST } from "../config";
 import { getStorage } from "../storage";
 import { supabaseServer } from "../supabase/server";
 import type { ProfilePatch } from "../profile";
+import type { ExplicitWindow } from "../explicit";
 import { UUID_RE } from "../summary";
 import type { Artist, DailySummary, OutboxRow, PendingItem, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
 import { slugify, type ValidUpload } from "../validation";
@@ -17,6 +18,11 @@ function fail(error: { message: string } | null, status = 500): asserts error is
   if (!error) return;
   if (LIMIT_RE.test(error.message)) throw new RepoError(error.message.replace(LIMIT_RE, ""), 429);
   throw new RepoError(error.message, status);
+}
+
+/** PostgREST "column not found" for the R3 columns (schema cache miss before the migration runs). */
+function isMissingR3Column(e: { message: string; code?: string }): boolean {
+  return (e.code === "PGRST204" || /column/i.test(e.message)) && /explicit|age_confirmed|terms_accepted_at|terms_version/.test(e.message);
 }
 
 export class SupabaseRepo implements Repo {
@@ -50,7 +56,8 @@ export class SupabaseRepo implements Repo {
   async getStation(): Promise<StationData> {
     const sb = await supabaseServer();
     const { data: latest } = await sb.from("schedule").select("build_id").order("built_at", { ascending: false }).limit(1).maybeSingle();
-    if (!latest) return { slots: [], tracks: new Map(), buildId: null };
+    const windows = await this.listExplicitWindows();
+    if (!latest) return { slots: [], tracks: new Map(), buildId: null, windows };
     const cols = `track_id, starts_at, ends_at, track:tracks!inner(${TRACK_WITH_ARTIST})`;
     // Upcoming window first (a nightly build can hold ~2k short slots; PostgREST caps rows at 1000).
     let { data, error } = await sb.from("schedule").select(cols).gt("ends_at", new Date(Date.now() - 60_000).toISOString()).order("starts_at").limit(1000);
@@ -67,13 +74,19 @@ export class SupabaseRepo implements Repo {
       tracks.set(row.track_id, row.track);
       slots.push({ track_id: row.track_id, starts_at_ms: Date.parse(row.starts_at), ends_at_ms: Date.parse(row.ends_at) });
     }
-    return { slots, tracks, buildId: latest.build_id as string };
+    return { slots, tracks, buildId: latest.build_id as string, windows };
   }
   async search(q: string): Promise<SearchHit[]> {
     const sb = await supabaseServer();
     const { data, error } = await sb.rpc("search_catalog", { q, max_results: 20 });
     fail(error);
-    return (data ?? []) as SearchHit[];
+    const hits = (data ?? []) as SearchHit[];
+    // R3: the E badge in results. search_catalog is unchanged; read the explicit flag for the track hits (RLS applies).
+    const ids = hits.filter((h) => h.kind === "track").map((h) => h.id);
+    if (!ids.length) return hits;
+    const { data: flags } = await sb.from("tracks").select("id, explicit").in("id", ids);
+    const explicit = new Set(((flags ?? []) as { id: string; explicit?: boolean }[]).filter((f) => f.explicit).map((f) => f.id));
+    return hits.map((h) => (h.kind === "track" ? { ...h, explicit: explicit.has(h.id) } : h));
   }
   async createPendingTrack(viewer: Viewer, input: ValidUpload) {
     const sb = await supabaseServer();
@@ -100,10 +113,18 @@ export class SupabaseRepo implements Repo {
     }
     const id = crypto.randomUUID();
     const objectPath = `${viewer.id}/${id}.mp3`;
-    const { data: track, error } = await sb.from("tracks").insert({ id, artist_id: (artist as Artist).id, title: input.title, genre: input.genre,
+    const base = { id, artist_id: (artist as Artist).id, title: input.title, genre: input.genre,
       duration_s: input.duration_s, storage_path: objectPath, ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true,
       rights_proof_type: input.rights_proof_type, rights_proof_note: input.rights_proof_note,
-      rights_proof_url: input.rights_proof_url, rights_signature: input.rights_signature }).select("*").single();
+      rights_proof_url: input.rights_proof_url, rights_signature: input.rights_signature };
+    const consent = { explicit: input.explicit, age_confirmed: input.age_confirmed, terms_accepted_at: new Date().toISOString(), terms_version: input.terms_version };
+    let { data: track, error } = await sb.from("tracks").insert({ ...base, ...consent }).select("*").single();
+    // Zero-downtime deploys: if this code is live before migration 20261214100000 is applied, the R3 columns don't exist yet.
+    // Fall back to the round 2 insert (the API has already enforced every checkbox) rather than failing uploads.
+    if (error && isMissingR3Column(error)) {
+      if (input.explicit) throw new RepoError("Explicit uploads open shortly. Please try again later.", 503);
+      ({ data: track, error } = await sb.from("tracks").insert(base).select("*").single());
+    }
     fail(error, 403);
     const up = await sb.from("uploads").insert({ track_id: id, uploader_id: viewer.id, original_filename: input.filename, size_bytes: input.size_bytes, mime: input.mime });
     if (up.error) {
@@ -132,6 +153,12 @@ export class SupabaseRepo implements Repo {
   async adminAction(viewer: Viewer, trackId: string, action: AdminAction, reason: string | null) {
     if (viewer.role !== "admin") throw new RepoError("admin only", 403);
     const sb = await supabaseServer();
+    if (action === "mark-explicit" || action === "mark-clean") {
+      // Admin relabel. The DB trigger drops any future airing that is no longer allowed.
+      const { data, error } = await sb.from("tracks").update({ explicit: action === "mark-explicit" }).eq("id", trackId).select("*").single();
+      fail(error, 403);
+      return data as Track;
+    }
     const patch = action === "approve" ? { status: "approved", rejection_reason: null }
       : action === "reject" ? { status: "rejected", rejection_reason: reason }
       : { status: "rejected", takedown_at: new Date().toISOString(), rejection_reason: `takedown: ${reason}` };
@@ -230,6 +257,51 @@ export class SupabaseRepo implements Repo {
     fail(r.error); fail(o.error);
     const requests = ((r.data ?? []) as (TakedownRequest & { track: { title: string } | null })[]).map(({ track, ...x }) => ({ ...x, track_title: track?.title ?? null }));
     return { requests, outbox: (o.data ?? []) as OutboxRow[] };
+  }
+  // ---------- R3 explicit-friendly time slots ----------
+  async listExplicitWindows(): Promise<ExplicitWindow[]> {
+    // Before the R3 migration is applied the table is missing: treat that as "no explicit-friendly slots" (safe default).
+    const { data, error } = await (await supabaseServer()).from("explicit_windows").select("id, label, start_minute, end_minute").order("start_minute");
+    return error ? [] : ((data ?? []) as ExplicitWindow[]);
+  }
+  async addExplicitWindow(viewer: Viewer, w: Omit<ExplicitWindow, "id">) {
+    if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    const { data, error } = await (await supabaseServer()).from("explicit_windows").insert(w).select("id, label, start_minute, end_minute").single();
+    fail(error, 403);
+    return data as ExplicitWindow;
+  }
+  async deleteExplicitWindow(viewer: Viewer, id: string) {
+    if (viewer.role !== "admin") throw new RepoError("admin only", 403);
+    const { error } = await (await supabaseServer()).from("explicit_windows").delete().eq("id", id);
+    fail(error, 403);
+  }
+  // ---------- R3 accounts ----------
+  async createMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }) {
+    const sb = await supabaseServer();
+    if (await this.getMyArtist(viewer)) throw new RepoError("You already have an artist profile", 409);
+    if (viewer.role === "listener") {
+      const { error } = await sb.from("profiles").update({ role: "artist", display_name: patch.name }).eq("id", viewer.id);
+      fail(error, 403);
+    } else {
+      await sb.from("profiles").update({ display_name: patch.name }).eq("id", viewer.id);
+    }
+    const ins = await sb.from("artists").insert({ owner_id: viewer.id, name: patch.name, slug: slugify(patch.name) + "-" + viewer.id.slice(0, 4), published: true }).select("*").single();
+    fail(ins.error, 403);
+    // bio / socials / artwork go through the normal profile update (same DB checks as editing later).
+    return this.updateMyArtist(viewer, patch);
+  }
+  async deleteMyAccount(viewer: Viewer) {
+    const sb = await supabaseServer();
+    // Audio and artwork files first, with the user's own session (Storage policies: own folder only).
+    for (const bucket of ["tracks", "artwork"]) {
+      const { data: files } = await sb.storage.from(bucket).list(viewer.id, { limit: 1000 });
+      const paths = (files ?? []).map((f) => `${viewer.id}/${f.name}`);
+      if (paths.length) await sb.storage.from(bucket).remove(paths);
+    }
+    const { data, error } = await sb.rpc("delete_my_account");
+    fail(error, 400);
+    await sb.auth.signOut();
+    return { tracks: Number((data as { tracks?: number } | null)?.tracks ?? 0) };
   }
   async resolveTakedown(viewer: Viewer, id: string, action: "remove" | "dismiss") {
     if (viewer.role !== "admin") throw new RepoError("admin only", 403);

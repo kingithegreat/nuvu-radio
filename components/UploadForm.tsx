@@ -61,8 +61,11 @@ export function UploadForm({ genres }: { genres: string[] }) {
   const [proofUrl, setProofUrl] = useState("");
   const [signature, setSignature] = useState("");
   const [licence, setLicence] = useState(false);
+  const [adult, setAdult] = useState(false);
+  const [explicit, setExplicit] = useState<"" | "yes" | "no">("");
+  const [limit, setLimit] = useState<string | null>(null);
   const [errors, setErrors] = useState<Errors>({});
-  const [state, setState] = useState<"idle" | "sending" | "done">("idle");
+  const [state, setState] = useState<"idle" | "sending" | "uploading" | "done">("idle");
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<{ id: string; title: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -104,12 +107,13 @@ export function UploadForm({ genres }: { genres: string[] }) {
 
   const effectiveTitle = title.trim() || (file ? titleFromFilename(file.name) : "");
   const proofDone = Boolean(proofType && proofNote.trim().length >= 15 && signature.trim().length >= 2);
-  const rightsDone = owner && ai !== "" && (ai === "no" || suno !== "") && proofDone && licence;
-  const canSubmit = Boolean(file && effectiveTitle && genre && rightsDone) && state !== "sending";
+  const rightsDone = owner && adult && explicit !== "" && ai !== "" && (ai === "no" || suno !== "") && proofDone && licence;
+  const busy = state === "sending" || state === "uploading";
+  const canSubmit = Boolean(file && effectiveTitle && genre && rightsDone) && !busy;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setFormError(null);
+    setFormError(null); setLimit(null);
     if (!file) return;
     setState("sending");
     setProgress(0);
@@ -121,12 +125,19 @@ export function UploadForm({ genres }: { genres: string[] }) {
         rights_owner_ok: owner, ai_made: ai || undefined, suno: suno || undefined, accept_licence: licence,
         rights_proof_type: proofType || undefined, rights_proof_note: proofNote,
         rights_proof_url: proofUrl || undefined, rights_signature: signature,
+        age_confirmed: adult, explicit: explicit || undefined,
       }),
-    });
-    const data = await res.json();
+    }).catch(() => null);
+    if (!res) { setFormError("Can't reach Nuvu. Check your connection and try again."); setState("idle"); return; }
+    const data = await res.json().catch(() => ({}));
+    // 429 = an upload quota or rate limit from the database (hardening-r3): show it as a calm notice, not a red error.
+    if (res.status === 429) { setLimit(data.error ?? "You've hit an upload limit. Try again later."); setState("idle"); return; }
+    if (res.status === 401) { setFormError("Your sign-in has expired. Sign in again to upload."); setState("idle"); return; }
     if (!res.ok) { setErrors(data.errors ?? {}); setFormError(data.error ?? "Upload failed"); setState("idle"); return; }
+    setState("uploading");
+    setProgress(0);
     const ok = await uploadWithProgress(data.upload.url, data.upload.headers ?? {}, file, setProgress);
-    if (!ok) { setFormError("The file didn't upload. Try again."); setState("idle"); return; }
+    if (!ok) { setFormError("The file didn't upload. Check your connection and try again."); setState("idle"); return; }
     setProgress(100);
     try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     setResult({ id: data.track.id, title: data.track.title });
@@ -167,8 +178,17 @@ export function UploadForm({ genres }: { genres: string[] }) {
 
       <fieldset className="rights">
         <legend>Proof of rights (all required)</legend>
-        <label className="check"><input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} /> <span>I own 100% of this recording, the beat and the lyrics (or have written permission for every part).</span></label>
+        <label className="check"><input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} required /> <span>I own 100% of this recording, including the beat, any samples, the vocals and the lyrics (or have written permission for every part).</span></label>
         {errors.rights_owner_ok ? <p className="field-error">{errors.rights_owner_ok}</p> : null}
+        <label className="check"><input type="checkbox" checked={adult} onChange={(e) => setAdult(e.target.checked)} required /> <span>I am 18 or older.</span></label>
+        {errors.age_confirmed ? <p className="field-error">{errors.age_confirmed}</p> : null}
+        <div className="radio-row" role="radiogroup" aria-labelledby="explicit-q" aria-required="true">
+          <span id="explicit-q">Does this track have explicit lyrics or adult themes?</span>
+          <label className="check"><input type="radio" name="explicit" checked={explicit === "yes"} onChange={() => setExplicit("yes")} /> <span>Yes, it&apos;s explicit <span className="explicit-badge explicit-badge-sm" aria-hidden="true">E</span></span></label>
+          <label className="check"><input type="radio" name="explicit" checked={explicit === "no"} onChange={() => setExplicit("no")} /> <span>No, it&apos;s clean</span></label>
+        </div>
+        {explicit === "yes" ? <p className="field-note">Explicit tracks are welcome. They only play in 18+ explicit-friendly slots and show an E label.</p> : null}
+        {errors.explicit ? <p className="field-error">{errors.explicit}</p> : null}
         <div className="radio-row" role="radiogroup" aria-labelledby="ai-q">
           <span id="ai-q">Was AI used to make this track?</span>
           <label className="check"><input type="radio" name="ai" checked={ai === "yes"} onChange={() => setAi("yes")} /> <span>Yes</span></label>
@@ -215,14 +235,15 @@ export function UploadForm({ genres }: { genres: string[] }) {
         {errors.accept_licence ? <p className="field-error">{errors.accept_licence}</p> : null}
       </fieldset>
 
-      {formError ? <p className="field-error" role="alert">{formError}</p> : null}
-      {state === "sending" ? (
+      {limit ? <div className="alert alert-limit" role="alert"><strong>Upload limit reached</strong><p>{limit}</p></div> : null}
+      {formError ? <p className="alert alert-error" role="alert">{formError}</p> : null}
+      {state === "uploading" ? (
         <div className="upload-progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress">
           <div className="upload-progress-bar" style={{ width: `${progress}%` }} />
         </div>
       ) : null}
       <button className="btn btn-primary btn-lg" type="submit" disabled={!canSubmit} aria-describedby="submit-help">
-        {state === "sending" ? `Uploading… ${progress}%` : "Submit for review"}
+        {state === "sending" ? "Checking…" : state === "uploading" ? `Uploading your MP3… ${progress}%` : "Submit for review"}
       </button>
       {!rightsDone ? <p id="submit-help" className="muted small">Submit unlocks once every rights question, proof of ownership, and signature are completed.</p> : <p id="submit-help" className="muted small">Your track lands as pending and is reviewed before it plays.</p>}
     </form>

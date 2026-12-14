@@ -1,7 +1,13 @@
 // Schedule builder (NR-5 / NR-15): genre balance + no repeat within N tracks (hard) + no repeat within M minutes
 // (best effort: only broken when the catalogue is too small to fill the gap). Pure + deterministic for a given seed.
-export interface BuildTrack { id: string; genre: string | null; duration_s: number }
-export interface BuildOptions { startAtMs: number; durationMs: number; noRepeatWithin?: number; minGapMinutes?: number; seed?: number }
+export interface BuildTrack { id: string; genre: string | null; duration_s: number; explicit?: boolean }
+export interface BuildOptions {
+  startAtMs: number; durationMs: number; noRepeatWithin?: number; minGapMinutes?: number; seed?: number;
+  /** R3 hard rule: may this track air in [startMs, endMs)? Used to keep explicit tracks out of clean slots. */
+  allow?: (track: BuildTrack, startMs: number, endMs: number) => boolean;
+}
+/** When nothing is allowed at this moment (e.g. a clean slot and only explicit tracks), leave a short gap and retry. */
+const GAP_STEP_MS = 60_000;
 export interface BuiltSlot { track_id: string; starts_at_ms: number; ends_at_ms: number }
 
 function mulberry32(seed: number) {
@@ -33,7 +39,11 @@ export function buildSchedule(tracks: BuildTrack[], opts: BuildOptions): BuiltSl
   while (t < end && slots.length < 20_000) {
     const recent = new Set(n > 0 ? history.slice(-n).map((h) => h.id) : []);
     const lastGenre = history.length ? genreKey(history[history.length - 1]!) : null;
-    const candidates = usable.filter((c) => !recent.has(c.id));
+    const fits = (c: BuildTrack) => !opts.allow || opts.allow(c, t, t + Math.round(c.duration_s * 1000));
+    // The allow rule is hard; "no repeat within N" is relaxed only when the allow rule leaves nothing else.
+    let candidates = usable.filter((c) => !recent.has(c.id) && fits(c));
+    if (!candidates.length) candidates = usable.filter(fits);
+    if (!candidates.length) { t += GAP_STEP_MS; continue; }
     let best: BuildTrack | null = null;
     let bestScore = Infinity;
     for (const c of candidates) {

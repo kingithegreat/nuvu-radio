@@ -5,6 +5,7 @@ import { Artwork } from "@/components/Artwork";
 import { PlayTrackButton } from "@/components/player/PlayTrackButton";
 import { mmss } from "@/components/player/format";
 import { ShareButton } from "@/components/ShareButton";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { TestBadge } from "@/components/TestBadge";
 import { getRepo } from "@/lib/data/repo";
 import { toPublic } from "@/lib/now-playing";
@@ -31,9 +32,10 @@ export default async function TrackPage({ params }: { params: Promise<{ id: stri
         <Artwork seed={t.id} label={t.title} size="xl" src={t.artwork_url} />
         <div className="stack">
           <p className="eyebrow muted">{t.genre ?? "Track"}{t.duration_s ? ` · ${mmss(Number(t.duration_s))}` : ""}</p>
-          <h1 className="page-title">{t.title}</h1>
+          <h1 className="page-title">{t.title}{t.explicit ? <> <ExplicitBadge size="md" /></> : null}</h1>
           <p><Link href={`/artist/${t.artist.slug}`}>{t.artist.name}</Link></p>
           {t.is_test_audio ? <TestBadge /> : null}
+          {t.explicit ? <p className="muted small">Explicit. Plays on demand after a quick 18+ check, and on the live station only in explicit-friendly slots.</p> : null}
           <div className="chip-row">
             <PlayTrackButton track={pub} />
             <ShareButton path={`/track/${t.id}`} title={`${t.title} by ${t.artist.name}`} />

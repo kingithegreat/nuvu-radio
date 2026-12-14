@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Bangers, Bebas_Neue, Caveat, Manrope, Orbitron, Playfair_Display, Unbounded } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
+import { AdultGate } from "@/components/player/AdultGate";
 import { PlayerBar } from "@/components/player/PlayerBar";
 import { PlayerProvider } from "@/components/player/PlayerProvider";
 import { InstallPrompt } from "@/components/InstallPrompt";
@@ -43,6 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <div id="main">{children}</div>
           <Footer />
           <PlayerBar />
+          <AdultGate />
         </PlayerProvider>
         <InstallPrompt />
         <ServiceWorker />
