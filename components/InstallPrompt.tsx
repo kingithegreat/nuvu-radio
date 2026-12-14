@@ -26,7 +26,7 @@ export function InstallPrompt() {
   if (hidden) return null;
   const dismiss = () => { setHidden(true); try { localStorage.setItem(KEY, "1"); } catch { /* ignore */ } };
   return (
-    <aside className="install-prompt" role="dialog" aria-label="Install Nuvu Radio" data-testid="install-prompt">
+    <section className="install-prompt" aria-label="Install Nuvu Radio" data-testid="install-prompt">
       <img src="/icons/icon-192.png" alt="" width={40} height={40} />
       <div className="install-copy">
         <strong>Install Nuvu</strong>
@@ -34,6 +34,6 @@ export function InstallPrompt() {
       </div>
       {evt ? <button className="btn btn-primary btn-sm" onClick={async () => { await evt.prompt(); const c = await evt.userChoice; if (c.outcome === "accepted") setHidden(true); setEvt(null); }}>Install</button> : null}
       <button className="btn btn-ghost btn-sm" onClick={dismiss} aria-label="Not now">Not now</button>
-    </aside>
+    </section>
   );
 }

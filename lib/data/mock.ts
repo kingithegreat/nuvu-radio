@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildSchedule } from "../schedule-builder";
 import { getStorage } from "../storage";
 import { wordSimilarity, similarity } from "../trigram";
 import { mkdir, writeFile as writeFileAsync } from "node:fs/promises";
 import { MAX_PENDING_PER_ARTIST, MAX_TRACKS_PER_ARTIST, TAKEDOWN_EMAIL } from "../config";
+import { slotAllowed, type ExplicitWindow } from "../explicit";
+import { cleanVinyl, resolveVinyl, type VinylPatch, type VinylStyle } from "../vinyl";
 import type { ProfilePatch } from "../profile";
 import { nzDayRange, renderSummaryMarkdown, UUID_RE, type SummaryData } from "../summary";
 import type { Artist, DailySummary, OutboxRow, PendingItem, Profile, ScheduleRow, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
@@ -12,7 +14,7 @@ import { slugify, type ValidUpload } from "../validation";
 import { canSeeArtist, canSeeTrack, isPublicTrack } from "../visibility";
 import { dataDir } from "./paths";
 import { NIGHTLY, nzBuildDate, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
-import { DEMO_USERS, SEED_ARTISTS, SEED_TRACKS } from "./seed";
+import { DEMO_EXPLICIT_TRACK, DEMO_EXPLICIT_WINDOWS, DEMO_USERS, SEED_ARTISTS, SEED_TRACKS } from "./seed";
 
 interface MockDb {
   version: 1; users: Profile[]; artists: Artist[]; tracks: Track[];
@@ -20,6 +22,7 @@ interface MockDb {
   verdicts: Verdict[]; schedule: ScheduleRow[]; plays: { id: number; track_id: string; played_at: string; client_hash: string | null }[];
   schedule_builds?: { build_date: string; build_id: string; slots: number; starts_at: string; ends_at: string; source: string; created_at: string }[];
   takedown_requests?: TakedownRequest[]; outbox?: OutboxRow[]; daily_summaries?: DailySummary[];
+  explicit_windows?: ExplicitWindow[];
 }
 
 const DEFAULT_HOURS = 6;
@@ -28,7 +31,8 @@ const file = () => path.join(dataDir(), "mock-db.json");
 
 function seed(): MockDb {
   const db: MockDb = { version: 1, users: DEMO_USERS.map(({ label: _l, ...u }) => u), artists: structuredClone(SEED_ARTISTS),
-    tracks: structuredClone(SEED_TRACKS), uploads: [], verdicts: [], schedule: [], plays: [] };
+    tracks: structuredClone([...SEED_TRACKS, DEMO_EXPLICIT_TRACK]), uploads: [], verdicts: [], schedule: [], plays: [],
+    explicit_windows: structuredClone(DEMO_EXPLICIT_WINDOWS) };
   insertBuild(db, Date.now() - 5_000, DEFAULT_HOURS, 4);
   return db;
 }
@@ -66,8 +70,10 @@ function insertBuild(db: MockDb, startAtMs: number, hours: number, noRepeatWithi
   const builtAt = new Date().toISOString();
   // Keep what already aired / is airing; replace everything after the build start.
   db.schedule = db.schedule.filter((s) => Date.parse(s.starts_at) < startAtMs);
-  const slots = buildSchedule(live.map((t) => ({ id: t.id, genre: t.genre, duration_s: Number(t.duration_s) })),
-    { startAtMs, durationMs: hours * 3_600_000, noRepeatWithin, minGapMinutes, seed: Math.floor(startAtMs / 1000) });
+  const windows = db.explicit_windows ?? [];
+  const slots = buildSchedule(live.map((t) => ({ id: t.id, genre: t.genre, duration_s: Number(t.duration_s), explicit: Boolean(t.explicit) })),
+    { startAtMs, durationMs: hours * 3_600_000, noRepeatWithin, minGapMinutes, seed: Math.floor(startAtMs / 1000),
+      allow: (t, s, e) => slotAllowed(windows, Boolean(t.explicit), s, e) });
   let id = db.schedule.reduce((m, s) => Math.max(m, s.id), 0);
   for (const s of slots) db.schedule.push({ id: ++id, track_id: s.track_id, starts_at: new Date(s.starts_at_ms).toISOString(), ends_at: new Date(s.ends_at_ms).toISOString(), built_at: builtAt, build_id: buildId });
   return { build_id: buildId, slots: slots.length, tracks: live.length,
@@ -75,6 +81,15 @@ function insertBuild(db: MockDb, startAtMs: number, hours: number, noRepeatWithi
 }
 
 function requireAdmin(v: Viewer) { if (v.role !== "admin") throw new RepoError("admin only", 403); }
+/** Same as the SQL explicit_prune_schedule trigger: drop future explicit airings that are no longer in an explicit-friendly slot. */
+function pruneExplicit(db: MockDb) {
+  const windows = db.explicit_windows ?? [];
+  const now = Date.now();
+  db.schedule = db.schedule.filter((s) => {
+    const t = db.tracks.find((x) => x.id === s.track_id);
+    return !t?.explicit || Date.parse(s.ends_at) <= now || slotAllowed(windows, true, Date.parse(s.starts_at), Date.parse(s.ends_at));
+  });
+}
 
 class MockRepoBase {
   readonly mode = "demo" as const;
@@ -105,7 +120,7 @@ class MockRepoBase {
   async getStation(): Promise<StationData> {
     const db = load();
     const latest = db.schedule.reduce<ScheduleRow | null>((m, s) => (!m || s.built_at > m.built_at ? s : m), null);
-    if (!latest) return { slots: [], tracks: new Map(), buildId: null };
+    if (!latest) return { slots: [], tracks: new Map(), buildId: null, windows: db.explicit_windows ?? [] };
     const tracks = new Map<string, TrackWithArtist>();
     const slots = [];
     // The latest build plus anything still airing from an earlier one.
@@ -117,7 +132,7 @@ class MockRepoBase {
       tracks.set(t.id, withArtist(db, t));
       slots.push({ track_id: s.track_id, starts_at_ms: Date.parse(s.starts_at), ends_at_ms: Date.parse(s.ends_at) });
     }
-    return { slots, tracks, buildId: latest.build_id };
+    return { slots, tracks, buildId: latest.build_id, windows: db.explicit_windows ?? [] };
   }
   async search(q: string, viewer: Viewer | null): Promise<SearchHit[]> {
     const db = load();
@@ -133,14 +148,15 @@ class MockRepoBase {
       const a = artistOf(db, t);
       if (!a || !isPublicTrack(t, a)) continue;
       const score = Math.max(wordSimilarity(query, t.title), wordSimilarity(query, a.name) * 0.9, wordSimilarity(query, t.genre ?? "") * 0.8);
-      if (score >= 0.5) hits.push({ kind: "track", id: t.id, title: t.title, subtitle: `${a.name}${t.genre ? " · " + t.genre : ""}`, artist_slug: a.slug, score });
+      if (score >= 0.5) hits.push({ kind: "track", id: t.id, title: t.title, subtitle: `${a.name}${t.genre ? " · " + t.genre : ""}`, artist_slug: a.slug, score, explicit: Boolean(t.explicit) });
     }
     return hits.sort((x, y) => y.score - x.score || x.title.localeCompare(y.title)).slice(0, 20);
   }
   async createPendingTrack(viewer: Viewer, input: ValidUpload) {
-    if (viewer.role === "listener") throw new RepoError("Switch to an artist account to upload", 403);
     const db = load();
     let artist = db.artists.find((a) => a.owner_id === viewer.id);
+    // Like Supabase mode, a listener becomes an artist once they have set up an artist profile (onboarding).
+    if (viewer.role === "listener" && !artist) throw new RepoError("Set up your artist profile first", 403);
     if (!artist) {
       artist = { id: crypto.randomUUID(), owner_id: viewer.id, name: viewer.displayName, slug: slugify(viewer.displayName) + "-" + viewer.id.slice(0, 4),
         bio: null, artwork_url: null, socials: {}, published: true, created_at: new Date().toISOString() };
@@ -161,7 +177,8 @@ class MockRepoBase {
       storage_path: objectPath, status: "pending", ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true,
       rights_proof_type: input.rights_proof_type, rights_proof_note: input.rights_proof_note,
       rights_proof_url: input.rights_proof_url, rights_signature: input.rights_signature,
-      is_test_audio: false, rejection_reason: null, takedown_at: null, created_at: new Date().toISOString() };
+      is_test_audio: false, rejection_reason: null, takedown_at: null, created_at: new Date().toISOString(),
+      explicit: input.explicit, age_confirmed: input.age_confirmed, terms_accepted_at: new Date().toISOString(), terms_version: input.terms_version };
     db.tracks.push(track);
     db.uploads.push({ id: crypto.randomUUID(), track_id: id, uploader_id: viewer.id, original_filename: input.filename, size_bytes: input.size_bytes, mime: input.mime, created_at: track.created_at });
     save(db);
@@ -189,6 +206,12 @@ class MockRepoBase {
     const t = db.tracks.find((x) => x.id === trackId);
     if (!t) throw new RepoError("track not found", 404);
     const now = new Date().toISOString();
+    if (action === "mark-explicit" || action === "mark-clean") {
+      t.explicit = action === "mark-explicit";
+      pruneExplicit(db);
+      save(db);
+      return t;
+    }
     if (action === "approve") { t.status = "approved"; t.rejection_reason = null; }
     else if (action === "reject") { t.status = "rejected"; t.rejection_reason = reason; }
     else {
@@ -245,6 +268,47 @@ function takedownTrack(db: MockDb, t: Track, reason: string) {
 }
 
 export class MockRepo extends MockRepoBase implements Repo {
+  async listExplicitWindows() { return [...(load().explicit_windows ?? [])].sort((a, b) => a.start_minute - b.start_minute); }
+  async addExplicitWindow(viewer: Viewer, w: Omit<ExplicitWindow, "id">) {
+    requireAdmin(viewer);
+    const db = load();
+    const row = { id: crypto.randomUUID(), ...w };
+    (db.explicit_windows ??= []).push(row);
+    save(db);
+    return row;
+  }
+  async deleteExplicitWindow(viewer: Viewer, id: string) {
+    requireAdmin(viewer);
+    const db = load();
+    db.explicit_windows = (db.explicit_windows ?? []).filter((w) => w.id !== id);
+    pruneExplicit(db);
+    save(db);
+  }
+  async createMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }) {
+    const db = load();
+    if (db.artists.some((a) => a.owner_id === viewer.id)) throw new RepoError("You already have an artist profile", 409);
+    const artist: Artist = { id: crypto.randomUUID(), owner_id: viewer.id, name: patch.name, slug: slugify(patch.name) + "-" + viewer.id.slice(-4),
+      bio: patch.bio, artwork_url: patch.artwork_url ?? null, socials: patch.socials as Record<string, string>, published: true, created_at: new Date().toISOString() };
+    db.artists.push(artist);
+    save(db);
+    return artist;
+  }
+  async deleteMyAccount(viewer: Viewer) {
+    const db = load();
+    const mine = new Set(db.artists.filter((a) => a.owner_id === viewer.id).map((a) => a.id));
+    const trackIds = new Set(db.tracks.filter((t) => mine.has(t.artist_id)).map((t) => t.id));
+    db.artists = db.artists.filter((a) => !mine.has(a.id));
+    db.tracks = db.tracks.filter((t) => !trackIds.has(t.id));
+    db.uploads = db.uploads.filter((u) => !trackIds.has(u.track_id) && u.uploader_id !== viewer.id);
+    db.verdicts = db.verdicts.filter((v) => !trackIds.has(v.track_id));
+    db.schedule = db.schedule.filter((s) => !trackIds.has(s.track_id));
+    db.plays = db.plays.filter((p) => !trackIds.has(p.track_id));
+    for (const r of db.takedown_requests ?? []) if (r.track_id && trackIds.has(r.track_id)) r.track_id = null;
+    save(db);
+    for (const dir of ["tracks", "artwork"]) rmSync(path.join(dataDir(), "storage", dir, viewer.id), { recursive: true, force: true });
+    rmSync(path.join(dataDir(), "storage", viewer.id), { recursive: true, force: true });
+    return { tracks: trackIds.size };
+  }
   async getMyArtist(viewer: Viewer) {
     return load().artists.find((a) => a.owner_id === viewer.id) ?? null;
   }
@@ -354,5 +418,36 @@ export class MockRepo extends MockRepoBase implements Repo {
     if (p) p.display_name = displayName;
     save(db);
     return { displayName };
+  }
+
+  async vinylStyles(trackIds: string[]) {
+    const db = load();
+    const out = new Map<string, VinylStyle>();
+    for (const id of trackIds) {
+      const t = db.tracks.find((x) => x.id === id) as (Track & { vinyl?: unknown }) | undefined;
+      if (!t) continue;
+      const a = db.artists.find((x) => x.id === t.artist_id) as (Artist & { vinyl?: unknown }) | undefined;
+      if (cleanVinyl(a?.vinyl) || cleanVinyl(t.vinyl)) out.set(id, resolveVinyl(a?.vinyl, t.vinyl));
+    }
+    return out;
+  }
+  async myVinyl(viewer: Viewer) {
+    const a = load().artists.find((x) => x.owner_id === viewer.id) as (Artist & { vinyl?: unknown }) | undefined;
+    return a ? { artist: cleanVinyl(a.vinyl), artwork_url: a.artwork_url, name: a.name } : null;
+  }
+  async saveMyVinyl(viewer: Viewer, vinyl: VinylPatch | null) {
+    const db = load();
+    const a = db.artists.find((x) => x.owner_id === viewer.id) as (Artist & { vinyl?: unknown }) | undefined;
+    if (!a) throw new RepoError("Set up your artist profile first", 404);
+    a.vinyl = vinyl;
+    save(db);
+  }
+  async setTrackVinyl(viewer: Viewer, trackId: string, vinyl: VinylPatch | null) {
+    const db = load();
+    const t = db.tracks.find((x) => x.id === trackId) as (Track & { vinyl?: unknown }) | undefined;
+    const a = t ? db.artists.find((x) => x.id === t.artist_id) : undefined;
+    if (!t || !a || (a.owner_id !== viewer.id && viewer.role !== "admin")) throw new RepoError("Track not found", 404);
+    t.vinyl = vinyl;
+    save(db);
   }
 }

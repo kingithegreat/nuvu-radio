@@ -91,15 +91,24 @@ try {
 
   // ---------- upload to Supabase Storage through the UI ----------
   await pageA.goto(`${BASE}/upload`);
+  // R3: a listener sets up an artist profile first (onboarding), then lands back on /upload.
+  await pageA.waitForLoadState("networkidle");
+  if (new URL(pageA.url()).pathname === "/onboarding") {
+    await pageA.fill("#name", "E2E Artist " + stamp);
+    await pageA.locator("form:has(#name) button[type=submit]").click();
+    await pageA.waitForURL((u) => u.pathname === "/upload", { timeout: 20000 });
+  }
   await pageA.setInputFiles("#file", mp3);
   await pageA.fill("#title", "E2E Test Tone (Test Audio)");
   await pageA.selectOption("#genre", "Electronic");
-  await pageA.locator(".rights input[type=checkbox]").nth(0).check();
+  await pageA.locator(".rights input[type=checkbox]").nth(0).check(); // rights incl. samples, beats, vocals
+  await pageA.locator(".rights input[type=checkbox]").nth(1).check(); // 18+
+  await pageA.locator("input[name=explicit]").nth(1).check();        // clean
   await pageA.locator("input[name=ai]").nth(1).check();
   await pageA.selectOption("#rights-proof-type", "original");
   await pageA.fill("#rights-proof-note", "Generated original test tone created in CI for E2E verification.");
   await pageA.fill("#rights-signature", "E2E Artist A");
-  await pageA.locator(".rights input[type=checkbox]").nth(1).check();
+  await pageA.locator(".rights input[type=checkbox]").nth(2).check(); // licence + terms
   await pageA.getByRole("button", { name: /submit for review/i }).click();
   await pageA.getByText(/uploaded: pending review/i).waitFor({ timeout: 30000 });
   await shot(pageA, "r2-supabase-upload-pending-1440.png");
@@ -276,7 +285,7 @@ try {
 
   // ---------- R3 hardening: quota, takedown rate limit, storage-only-with-a-track, no client calls to internal functions ----------
   {
-    const body = { title: "R3 quota probe", genre: "Electronic", filename: "probe.mp3", mime: "audio/mpeg", size_bytes: 1000, duration_s: 30, rights_owner_ok: true, ai_made: "no", accept_licence: true, rights_proof_type: "original", rights_proof_note: "Generated original test tone created in CI for quota probe.", rights_signature: "E2E Artist A" };
+    const body = { title: "R3 quota probe", genre: "Electronic", filename: "probe.mp3", mime: "audio/mpeg", size_bytes: 1000, duration_s: 30, rights_owner_ok: true, ai_made: "no", accept_licence: true, age_confirmed: true, explicit: "no", rights_proof_type: "original", rights_proof_note: "Generated original test tone created in CI for quota probe.", rights_signature: "E2E Artist A" };
     const codes = [];
     let msg = "";
     for (let i = 0; i < 8 && !codes.includes(429); i++) {
@@ -285,8 +294,8 @@ try {
       if (res.status() === 429) msg = (await res.json()).error ?? "";
     }
     const [pendA] = await q("select count(*)::int n from tracks t join artists a on a.id = t.artist_id where a.owner_id = $1 and t.status = 'pending'", [userA.id]);
-    check("R3.quota", "6th waiting upload is refused with HTTP 429 and a plain-English message (limit 5 waiting tracks per artist)",
-      codes.includes(429) && pendA.n === 5 && /waiting for review/.test(msg), { codes, pending_in_db: pendA.n, message: msg });
+    check("R3.quota", "4th waiting upload is refused with HTTP 429 and a plain-English message (limit 3 waiting tracks per artist)",
+      codes.includes(429) && pendA.n === 3 && /waiting for review/.test(msg), { codes, pending_in_db: pendA.n, message: msg });
     const [uB] = await q("select id from auth.users where email = $1", [EMAIL_B]);
     const free = await sbB.storage.from("tracks").upload(`${uB.id}/free-${stamp}.mp3`, new Blob([Buffer.from("x")], { type: "audio/mpeg" }));
     check("R3.storage", "uploading audio straight to Storage without a tracks row (skipping the quota) is denied", Boolean(free.error), { error: free.error?.message ?? "allowed!" });

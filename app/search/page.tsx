@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { Artwork } from "@/components/Artwork";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { SearchForm } from "@/components/SearchForm";
+import { GENRES } from "@/lib/config";
 import { getRepo } from "@/lib/data/repo";
 import { getViewer } from "@/lib/session";
 
@@ -32,12 +34,17 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           <h2 id="r-tracks" className="section-title">Tracks</h2>
           <ul className="list">
             {tracks.map((h) => (
-              <li key={h.id}><Link className="list-row" href={`/artist/${h.artist_slug}#t-${h.id}`}><Artwork seed={h.id} label={h.title} size="sm" /><span className="queue-meta"><span className="queue-title">{h.title}</span><span className="muted small">{h.subtitle}</span></span></Link></li>
+              <li key={h.id}><Link className="list-row" href={`/artist/${h.artist_slug}#t-${h.id}`}><Artwork seed={h.id} label={h.title} size="sm" /><span className="queue-meta"><span className="queue-title-row"><span className="queue-title">{h.title}</span>{h.explicit ? <ExplicitBadge /> : null}</span><span className="muted small truncate">{h.subtitle}</span></span></Link></li>
             ))}
           </ul>
         </section>
       ) : null}
-      {q && !hits.length ? <p className="muted">Nothing yet. Check the spelling or try a genre like “lo-fi”.</p> : null}
+      {q && !hits.length ? <div className="empty card"><p className="empty-title">No matches for “{q}”</p><p className="muted">Check the spelling or try a genre.</p></div> : null}
+      {!q || !hits.length ? (
+        <nav aria-label="Browse by genre" className="genre-row">
+          {GENRES.filter((g) => g !== "Other").map((g) => <Link key={g} className="chip chip-link" href={`/search?q=${encodeURIComponent(g)}`}>{g}</Link>)}
+        </nav>
+      ) : null}
     </main>
   );
 }

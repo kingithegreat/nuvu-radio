@@ -34,3 +34,9 @@ export const SEED_TRACKS: Track[] = [
   t(6, SL, "Pulse Check (Test Audio)", "Drill", 46),
   t(7, "22222222-2222-4222-8222-222222222222", "Placeholder Tone (Test Audio)", "Hip-hop", 40),
 ];
+// Demo mode only (not in seed.sql): one EXPLICIT-labelled test tone on the demo artist, so the explicit rules can be tried
+// (it only airs inside the demo "After Dark" slot and plays on demand behind the 18+ gate).
+export const DEMO_EXPLICIT_TRACK: Track = { ...t(8, "33333333-3333-4333-8333-333333333333", "Late Static (Test Audio)", "Trap", 42),
+  storage_path: "test-audio/nuvu-test-03.mp3", explicit: true, age_confirmed: true, terms_accepted_at: at, terms_version: "2026-12-14" };
+/** Demo mode only: explicit-friendly slot 9pm to 5am NZ time. Supabase starts with none until an admin adds one. */
+export const DEMO_EXPLICIT_WINDOWS = [{ id: "e0000000-0000-4000-8000-000000000001", label: "After Dark", start_minute: 21 * 60, end_minute: 5 * 60 }];

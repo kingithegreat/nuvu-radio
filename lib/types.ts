@@ -12,7 +12,8 @@ export interface TakedownRequest extends TakedownInput { id: string; track_id: s
 export interface OutboxRow { id: string; to_address: string; subject: string; body: string; kind: string; related_id: string | null; status: "queued" | "sent" | "failed"; created_at: string }
 export interface Artist {
   id: string; owner_id: string | null; name: string; slug: string; bio: string | null;
-  artwork_url: string | null; emoji?: string | null; socials: Record<string, string>; published: boolean; created_at: string;
+  artwork_url: string | null; emoji?: string | null; socials: Record<string, string>;
+  /** Vinyl customisation (artist default). Absent/null = genre defaults. */ vinyl?: unknown; published: boolean; created_at: string;
 }
 
 export interface Track {
@@ -23,6 +24,9 @@ export interface Track {
   hls_path?: string | null; hls_ready_at?: string | null;
   rights_proof_type?: string | null; rights_proof_note?: string | null;
   rights_proof_url?: string | null; rights_signature?: string | null;
+  /** R3: explicit lyrics/adult themes. Explicit tracks only air in explicit-friendly slots, behind the 18+ gate. */
+  explicit?: boolean;
+  age_confirmed?: boolean | null; terms_accepted_at?: string | null; terms_version?: string | null;
 }
 
 export interface Verdict {
@@ -36,18 +40,22 @@ export interface ScheduleRow { id: number; track_id: string; starts_at: string; 
 export interface TrackWithArtist extends Track { artist: Pick<Artist, "id" | "name" | "slug" | "published" | "artwork_url" | "emoji"> }
 export interface PendingItem extends TrackWithArtist { verdicts: Verdict[] }
 
-export interface SearchHit { kind: "artist" | "track"; id: string; title: string; subtitle: string; artist_slug: string; score: number }
+export interface SearchHit { kind: "artist" | "track"; id: string; title: string; subtitle: string; artist_slug: string; score: number; explicit?: boolean }
 
 export interface PublicTrack {
   id: string; title: string; genre: string | null; duration_s: number; is_test_audio: boolean;
   artist: { name: string; slug: string; artwork_url?: string | null; emoji?: string | null }; audio_url: string;
   /** HLS playlist (NR-14) when the auditor has produced one; progressive MP3 (audio_url) is the fallback. */
   hls_url: string | null;
+  explicit: boolean;
+  artwork_url: string | null;
+  /** Resolved record style (track override over artist default). Absent = genre defaults. */
+  vinyl?: import("./vinyl").VinylStyle | null;
 }
 
 export interface NowPlaying {
   server_time: number;
-  station: { name: string; mode: "demo" | "supabase"; looping: boolean };
+  station: { name: string; mode: "demo" | "supabase"; looping: boolean; explicit_window: { label: string; ends_at: number } | null };
   current: (PublicTrack & { started_at: number; ends_at: number; offset_s: number }) | null;
   next: (PublicTrack & { starts_at: number })[];
 }

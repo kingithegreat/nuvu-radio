@@ -13,7 +13,12 @@ export async function Header() {
           <Link href="/search">Search</Link>
           <Link href="/upload">Upload</Link>
           {viewer?.role === "admin" ? <Link href="/admin">Admin</Link> : null}
-          {viewer ? <Link href="/me" className="nav-chip">{viewer.displayName}</Link> : <Link href="/signin" className="nav-chip">Sign in</Link>}
+          {viewer ? (
+            <Link href="/me" className="nav-chip nav-account" aria-label={`My account (${viewer.displayName})`}>
+              <span className="avatar" aria-hidden="true">{viewer.displayName.trim().charAt(0).toUpperCase() || "?"}</span>
+              <span className="nav-account-name">{viewer.displayName}</span>
+            </Link>
+          ) : <Link href="/signin" className="nav-chip">Sign in</Link>}
         </nav>
       </div>
       {appMode() === "demo" ? (

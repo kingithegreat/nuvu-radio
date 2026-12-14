@@ -5,6 +5,7 @@ import { SOCIAL_LABELS, SOCIALS } from "@/lib/profile";
 import { Artwork } from "@/components/Artwork";
 import { PlayTrackButton } from "@/components/player/PlayTrackButton";
 import { mmss } from "@/components/player/format";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { TestBadge } from "@/components/TestBadge";
 import { getRepo } from "@/lib/data/repo";
 import { toPublic } from "@/lib/now-playing";
@@ -49,7 +50,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ slug: s
       </header>
       <section aria-labelledby="tracks">
         <h2 id="tracks" className="section-title">Tracks</h2>
-        {tracks.length === 0 ? <p className="muted">No tracks on air yet.</p> : (
+        {tracks.length === 0 ? <div className="empty card"><p className="empty-title">No tracks on air yet</p><p className="muted">New uploads appear here once they&apos;re approved.</p></div> : (
           <ul className="list">
             {tracks.map((t) => {
               const pub = isPublicTrack(t, artist);
@@ -57,7 +58,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ slug: s
                 <li key={t.id} id={`t-${t.id}`} className="list-row">
                   {pub ? <PlayTrackButton track={toPublic({ ...t, artist: { id: artist.id, name: artist.name, slug: artist.slug, published: artist.published, artwork_url: artist.artwork_url, emoji: artist.emoji ?? null } })} /> : <span className="icon-btn icon-btn-off" aria-hidden="true">·</span>}
                   <span className="queue-meta">
-                    {pub ? <a className="queue-title" href={`/track/${t.id}`}>{t.title}</a> : <span className="queue-title">{t.title}</span>}
+                    <span className="queue-title-row">{pub ? <a className="queue-title track-link" href={`/track/${t.id}`}>{t.title}</a> : <span className="queue-title">{t.title}</span>}{t.explicit ? <ExplicitBadge /> : null}</span>
                     <span className="muted small">{t.genre}{t.duration_s ? ` · ${mmss(Number(t.duration_s))}` : ""}</span>
                   </span>
                   {t.is_test_audio ? <TestBadge /> : null}

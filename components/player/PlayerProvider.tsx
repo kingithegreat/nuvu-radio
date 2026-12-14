@@ -1,18 +1,28 @@
 "use client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ADULT_KEY } from "@/lib/explicit";
 import { pickLiveSource } from "@/lib/live";
 import { needsResync } from "@/lib/station";
 import type { NowPlaying, PublicTrack } from "@/lib/types";
 
 type Mode = "live" | "ondemand";
+/** What the listener should see: R3 adds explicit connecting / buffering / reconnecting / offline states. */
+export type PlayStatus = "idle" | "connecting" | "buffering" | "playing" | "paused" | "reconnecting" | "offline";
+type Gate = { title: string; resolve: (ok: boolean) => void } | null;
 // Each listener is held within 1 s of the shared clock, so any two listeners stay within the ±2 s A1 budget.
 const RESYNC_TOLERANCE_S = 1;
 interface PlayerState {
   np: NowPlaying | null; skewMs: number; mode: Mode; playing: boolean; loading: boolean; position: number;
-  ondemand: PublicTrack | null; message: string | null;
+  ondemand: PublicTrack | null; message: string | null; status: PlayStatus;
   serverNow: () => number; toggleLive: () => void; playOnDemand: (t: PublicTrack) => void; backToLive: () => void; stop: () => void;
+  /** R3 18+ gate (remembered on this device). */
+  adultOk: boolean; gate: Gate; answerGate: (ok: boolean) => void; requestAdult: (title: string) => Promise<boolean>;
 }
+function readAdult() { try { return localStorage.getItem(ADULT_KEY) === "1"; } catch { return false; } }
 const Ctx = createContext<PlayerState | null>(null);
+const STATION_UNREACHABLE = "Can't reach the station. Retrying…";
+const RECONNECTING_MSG = "Connection dropped. Reconnecting…";
+const OFFLINE_MSG = "You're offline. We'll reconnect when you're back.";
 export const usePlayer = () => {
   const v = useContext(Ctx);
   if (!v) throw new Error("usePlayer outside PlayerProvider");
@@ -48,6 +58,12 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
   const [position, setPosition] = useState(0);
   const [ondemand, setOndemand] = useState<PublicTrack | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState<PlayStatus>("idle");
+  const [adultOk, setAdultOk] = useState(false);
+  const [gate, setGate] = useState<Gate>(null);
+  const adultRef = useRef(false);
+  const retry = useRef<{ n: number; timer: number | null }>({ n: 0, timer: null });
+  const wantPlay = useRef(false); // the listener pressed play and hasn't paused: drives reconnects
   const audio = useRef<HTMLAudioElement | null>(null);
   const loadedId = useRef<string | null>(null);
   const resyncs = useRef(0);
@@ -78,8 +94,9 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
       // Server clock at receipt ≈ server_time + half the round trip.
       setSkew(data.server_time + (t1 - t0) / 2 - Date.now());
       setNp(data);
+      setMessage((m) => (m === STATION_UNREACHABLE ? null : m));
     } catch {
-      setMessage("Can't reach the station. Retrying…");
+      setMessage(navigator.onLine === false ? OFFLINE_MSG : STATION_UNREACHABLE);
     } finally {
       fetching.current = false;
     }
@@ -90,11 +107,13 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     detachHls();
     source.current = "mp3"; // live uses progressive MP3: byte-accurate seeking keeps every listener on the shared clock
     loadedId.current = cur.id;
+    wantPlay.current = true;
     setLoading(true);
+    setStatus((s) => (s === "reconnecting" ? s : "connecting"));
     a.src = cur.audio_url;
     const seek = () => {
       a.currentTime = Math.max(0, Math.min(expected(), cur.duration_s - 0.5));
-      a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); setMessage("Tap play to tune in"); });
+      a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); setStatus("paused"); wantPlay.current = false; setMessage("Tap play to tune in"); });
       a.removeEventListener("loadedmetadata", seek);
     };
     // Buffering after the first seek can leave us a beat behind: once audio is actually playing, snap to the shared clock.
@@ -118,13 +137,69 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     };
     const onError = () => {
       if (source.current === "hls-native" && fallbackRef.current) { fallbackRef.current(); return; }
-      setLoading(false); setMessage("Couldn't load that track");
+      setLoading(false);
+      // Live radio should never just die on a network blip: reconnect with backoff while the listener wants to listen.
+      if (modeRef.current === "live" && wantPlay.current) { scheduleReconnect.current(); return; }
+      setStatus("paused"); setMessage("Couldn't load that track. Tap play to try again.");
     };
+    const onWaiting = () => { if (wantPlay.current) setStatus((s) => (s === "reconnecting" || s === "connecting" ? s : "buffering")); };
+    const onPlaying = () => {
+      setStatus("playing"); setLoading(false);
+      if (retry.current.n > 0) { retry.current.n = 0; setMessage((m) => (m === RECONNECTING_MSG || m === OFFLINE_MSG ? "Back on air" : m)); window.setTimeout(() => setMessage((m) => (m === "Back on air" ? null : m)), 2500); }
+    };
+    const onPause = () => { if (!wantPlay.current) setStatus("paused"); };
     a.addEventListener("ended", onEnded);
     a.addEventListener("error", onError);
+    a.addEventListener("waiting", onWaiting);
+    a.addEventListener("stalled", onWaiting);
+    a.addEventListener("playing", onPlaying);
+    a.addEventListener("pause", onPause);
+    adultRef.current = readAdult(); setAdultOk(adultRef.current);
     refresh();
-    return () => { a.pause(); a.removeEventListener("ended", onEnded); a.removeEventListener("error", onError); };
+    return () => { a.pause(); a.removeEventListener("ended", onEnded); a.removeEventListener("error", onError); a.removeEventListener("waiting", onWaiting);
+      a.removeEventListener("stalled", onWaiting); a.removeEventListener("playing", onPlaying); a.removeEventListener("pause", onPause); };
   }, [refresh]);
+
+  // R3: graceful reconnects. Backoff 1 s, 2 s, 4 s … up to 15 s; resumes at the shared live position, not where it dropped.
+  const scheduleReconnect = useRef<() => void>(() => {});
+  scheduleReconnect.current = () => {
+    if (retry.current.timer) return;
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    setStatus(offline ? "offline" : "reconnecting");
+    setMessage(offline ? OFFLINE_MSG : RECONNECTING_MSG);
+    if (offline) return; // the "online" event resumes us
+    const delay = Math.min(15_000, 1000 * 2 ** retry.current.n);
+    retry.current.n += 1;
+    retry.current.timer = window.setTimeout(async () => {
+      retry.current.timer = null;
+      if (!wantPlay.current || modeRef.current !== "live") return;
+      await refresh();
+      const cur = npRef.current?.current;
+      if (cur) { loadedId.current = null; loadLiveRef.current(cur); } else scheduleReconnect.current();
+    }, delay);
+  };
+  const loadLiveRef = useRef<(c: NonNullable<NowPlaying["current"]>) => void>(() => {});
+  useEffect(() => {
+    const onOffline = () => { if (wantPlay.current) { setStatus("offline"); setMessage(OFFLINE_MSG); } };
+    const onOnline = () => {
+      setMessage((m) => (m === OFFLINE_MSG ? null : m));
+      if (wantPlay.current && modeRef.current === "live") { retry.current.n = 0; if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = null; } scheduleReconnect.current(); }
+      else refresh();
+    };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => { window.removeEventListener("offline", onOffline); window.removeEventListener("online", onOnline); };
+  }, [refresh]);
+
+  // R3: 18+ gate. Resolves true straight away once confirmed on this device.
+  const requestAdult = useCallback((title: string) => {
+    if (adultRef.current) return Promise.resolve(true);
+    return new Promise<boolean>((resolve) => setGate({ title, resolve }));
+  }, []);
+  const answerGate = useCallback((ok: boolean) => {
+    if (ok) { adultRef.current = true; setAdultOk(true); try { localStorage.setItem(ADULT_KEY, "1"); } catch { /* private mode: remember for this visit */ } }
+    setGate((g) => { g?.resolve(ok); return null; });
+  }, []);
 
   // Heartbeat: progress, drift correction (>2 s), auto-advance, periodic refresh.
   useEffect(() => {
@@ -149,16 +224,28 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     return () => window.clearInterval(id);
   }, [expected, refresh, serverNow]);
 
+  loadLiveRef.current = loadLive;
   // Auto-advance: when the schedule moves on while we're live, load the new track at its offset.
+  // An explicit track (only scheduled in explicit-friendly slots) needs the 18+ confirmation first.
   useEffect(() => {
     const cur = np?.current;
-    if (mode === "live" && playing && cur && loadedId.current !== cur.id && source.current !== "live-dj") loadLive(cur);
-  }, [np, mode, playing, loadLive]);
+    if (!(mode === "live" && playing && cur && loadedId.current !== cur.id && source.current !== "live-dj")) return;
+    if (cur.explicit && !adultRef.current) {
+      audio.current?.pause(); setPlaying(false); wantPlay.current = false; setStatus("paused"); loadedId.current = null;
+      void requestAdult("Explicit-friendly hours have started").then((ok) => { if (ok) { const c = npRef.current?.current; if (c) loadLive(c); } });
+      return;
+    }
+    loadLive(cur);
+  }, [np, mode, playing, loadLive, requestAdult]);
 
   const toggleLive = useCallback(() => {
     const a = audio.current!;
     setMessage(null);
-    if (modeRef.current === "live" && playingRef.current) { a.pause(); setPlaying(false); return; }
+    if (modeRef.current === "live" && (playingRef.current || wantPlay.current)) {
+      a.pause(); setPlaying(false); wantPlay.current = false; setStatus("paused"); setLoading(false);
+      if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = null; }
+      return;
+    }
     setMode("live");
     setOndemand(null);
     // NR-23 (design only, flag off by default): a live DJ stream would take over from the schedule here.
@@ -169,13 +256,19 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
       return;
     }
     const cur = npRef.current?.current;
-    if (!cur) { setMessage("Nothing on air right now. The next track starts soon."); return; }
+    if (!cur) { setMessage((npRef.current?.next.length ?? 0) > 0 ? "Nothing on air right now. The next track starts soon." : "Nothing on air yet. The first tracks are on their way."); return; }
+    if (cur.explicit && !adultRef.current) {
+      void requestAdult("This part of the station is explicit-friendly").then((ok) => { if (ok) { const c = npRef.current?.current; if (c) loadLive(c); } });
+      return;
+    }
     loadLive(cur);
-  }, [loadLive, detachHls]);
+  }, [loadLive, detachHls, requestAdult]);
 
   const playOnDemand = useCallback((t: PublicTrack) => {
     const a = audio.current!;
     setMessage(null);
+    if (t.explicit && !adultRef.current) { void requestAdult(t.title + " is explicit").then((ok) => { if (ok) playOnDemandRef.current(t); }); return; }
+    wantPlay.current = true;
     if (modeRef.current === "ondemand" && loadedId.current === t.id) {
       if (playingRef.current) { a.pause(); setPlaying(false); } else { a.play().then(() => setPlaying(true)).catch(() => {}); }
       return;
@@ -185,7 +278,8 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     loadedId.current = t.id;
     detachHls();
     setLoading(true);
-    const start = () => a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); });
+    setStatus("connecting");
+    const start = () => a.play().then(() => { setPlaying(true); setLoading(false); }).catch(() => { setPlaying(false); setLoading(false); setStatus("paused"); });
     // NR-14: HLS first (native where the browser has it, hls.js elsewhere); progressive MP3 if HLS fails.
     const fallback = () => {
       if (loadedId.current !== t.id || source.current === "mp3-fallback") return;
@@ -218,23 +312,26 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
       }).catch(fallback);
     }
     logPlay(t.id);
-  }, [detachHls]);
+  }, [detachHls, requestAdult]);
+  const playOnDemandRef = useRef(playOnDemand);
+  playOnDemandRef.current = playOnDemand;
 
   const backToLive = useCallback(() => { setMode("live"); setOndemand(null); setPlaying(false); loadedId.current = null; setTimeout(() => toggleLive(), 0); }, [toggleLive]);
-  const stop = useCallback(() => { audio.current?.pause(); setPlaying(false); }, []);
+  const stop = useCallback(() => { audio.current?.pause(); setPlaying(false); wantPlay.current = false; setStatus("paused"); }, []);
 
   // NR-21: Media Session (lock screen / notification / headset controls).
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
     const t = mode === "ondemand" ? ondemand : np?.current ?? null;
-    ms.metadata = t ? new MediaMetadata({ title: t.title, artist: t.artist.name, album: mode === "live" ? "Nuvu Radio · Live" : "Nuvu Radio",
-      artwork: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" }] }) : null;
+    const art = [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }, { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" }];
+    ms.metadata = t ? new MediaMetadata({ title: t.title + (t.explicit ? " (Explicit)" : ""), artist: t.artist.name, album: mode === "live" ? "Nuvu Radio · Live" : "Nuvu Radio",
+      artwork: t.artwork_url ? [{ src: t.artwork_url, sizes: "512x512" }, ...art] : art }) : null;
     ms.playbackState = playing ? "playing" : t ? "paused" : "none";
     const set = (a: MediaSessionAction, h: MediaSessionActionHandler | null) => { try { ms.setActionHandler(a, h); } catch { /* unsupported action */ } };
     set("play", () => { if (modeRef.current === "live") toggleLive(); else audio.current?.play().then(() => setPlaying(true)).catch(() => {}); });
-    set("pause", () => { audio.current?.pause(); setPlaying(false); });
-    set("stop", () => { audio.current?.pause(); setPlaying(false); });
+    set("pause", () => { audio.current?.pause(); setPlaying(false); wantPlay.current = false; setStatus("paused"); });
+    set("stop", () => { audio.current?.pause(); setPlaying(false); wantPlay.current = false; setStatus("paused"); });
     // Live radio can't seek or skip (everyone hears the same moment); on-demand can seek.
     set("seekto", mode === "ondemand" ? (d) => { if (audio.current && d.seekTime != null) audio.current.currentTime = d.seekTime; } : null);
     set("seekbackward", mode === "ondemand" ? () => { if (audio.current) audio.current.currentTime = Math.max(0, audio.current.currentTime - 10); } : null);
@@ -243,7 +340,15 @@ export function PlayerProvider({ initial, children }: { initial: NowPlaying | nu
     set("previoustrack", null);
   }, [np, mode, ondemand, playing, toggleLive]);
 
-  const value = useMemo<PlayerState>(() => ({ np, skewMs, mode, playing, loading, position, ondemand, message, serverNow, toggleLive, playOnDemand, backToLive, stop }),
-    [np, skewMs, mode, playing, loading, position, ondemand, message, serverNow, toggleLive, playOnDemand, backToLive, stop]);
+  // Lock-screen progress: on-demand tracks seek; live shows read-only progress through the current track.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !navigator.mediaSession.setPositionState) return;
+    const t = mode === "ondemand" ? ondemand : np?.current ?? null;
+    const duration = t?.duration_s ?? 0;
+    try { if (t && duration > 0) navigator.mediaSession.setPositionState({ duration, position: Math.min(Math.max(0, position), duration), playbackRate: 1 }); } catch { /* bad values mid-switch */ }
+  }, [mode, ondemand, np, position]);
+
+  const value = useMemo<PlayerState>(() => ({ np, skewMs, mode, playing, loading, position, ondemand, message, status, serverNow, toggleLive, playOnDemand, backToLive, stop, adultOk, gate, answerGate, requestAdult }),
+    [np, skewMs, mode, playing, loading, position, ondemand, message, status, serverNow, toggleLive, playOnDemand, backToLive, stop, adultOk, gate, answerGate, requestAdult]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

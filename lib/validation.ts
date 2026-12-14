@@ -13,12 +13,17 @@ export interface UploadRequest {
   title?: unknown; genre?: unknown; filename?: unknown; size_bytes?: unknown; mime?: unknown; duration_s?: unknown;
   rights_owner_ok?: unknown; ai_made?: unknown; suno?: unknown; accept_licence?: unknown;
   rights_proof_type?: unknown; rights_proof_note?: unknown; rights_proof_url?: unknown; rights_signature?: unknown;
+  age_confirmed?: unknown; explicit?: unknown;
 }
 export interface ValidUpload {
   title: string; genre: string; filename: string; size_bytes: number; mime: "audio/mpeg"; duration_s: number | null;
   rights_owner_ok: true; ai_made: boolean; suno_paid_plan: boolean | null;
   rights_proof_type: RightsProofType; rights_proof_note: string; rights_proof_url: string | null; rights_signature: string;
+  /** R3 upload consent, stored on the track row. */
+  age_confirmed: true; terms_accepted: true; terms_version: string; explicit: boolean;
 }
+/** Bump when the Terms or artist licence change materially; stored with each upload. */
+export const TERMS_VERSION = "2026-12-14";
 export type UploadErrors = Partial<Record<keyof UploadRequest | "form", string>>;
 
 /** A9: every rights answer and proof of ownership is required; nothing is defaulted on the artist's behalf. */
@@ -34,7 +39,9 @@ export function validateUpload(r: UploadRequest): { ok: true; value: ValidUpload
   const size = typeof r.size_bytes === "number" ? r.size_bytes : NaN;
   if (!(size > 0 && size <= MAX_UPLOAD_BYTES)) errors.size_bytes = "MP3 must be under 50 MB.";
   const duration = typeof r.duration_s === "number" && r.duration_s > 0 ? Math.round(r.duration_s * 100) / 100 : null;
-  if (r.rights_owner_ok !== true) errors.rights_owner_ok = "Confirm you own 100% of this recording and its lyrics.";
+  if (r.rights_owner_ok !== true) errors.rights_owner_ok = "Confirm you own or have licensed every part of this track, including samples, beats and vocals.";
+  if (r.age_confirmed !== true) errors.age_confirmed = "You must be 18 or older to upload.";
+  if (r.explicit !== "yes" && r.explicit !== "no") errors.explicit = "Tell us whether the track has explicit lyrics or adult themes.";
   if (r.ai_made !== "yes" && r.ai_made !== "no") errors.ai_made = "Tell us whether AI was used to make this track.";
   let suno: boolean | null = null;
   if (r.ai_made === "yes") {
@@ -62,6 +69,7 @@ export function validateUpload(r: UploadRequest): { ok: true; value: ValidUpload
       rights_owner_ok: true, ai_made: r.ai_made === "yes", suno_paid_plan: suno,
       rights_proof_type: proofType as RightsProofType, rights_proof_note: proofNote,
       rights_proof_url: proofUrlRaw || null, rights_signature: signature,
+      age_confirmed: true, terms_accepted: true, terms_version: TERMS_VERSION, explicit: r.explicit === "yes",
     },
   };
 }

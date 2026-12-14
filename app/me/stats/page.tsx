@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { signInHref } from "@/lib/auth";
 import { getRepo } from "@/lib/data/repo";
 import { getViewer } from "@/lib/session";
 
@@ -8,14 +9,15 @@ export const metadata = { title: "Stats · Nuvu Radio" };
 
 export default async function Stats() {
   const viewer = await getViewer();
-  if (!viewer) redirect("/signin?next=/me/stats");
+  if (!viewer) redirect(signInHref("/me/stats"));
   const { artist, rows } = await (await getRepo()).myStats(viewer);
   const sum = (k: "plays_7d" | "plays_30d" | "plays_total") => rows.reduce((a, r) => a + r[k], 0);
   return (
     <main className="container narrow">
+      <p className="crumbs small"><Link href="/me">My account</Link> / Plays</p>
       <h1 className="page-title">Your plays</h1>
       <p className="muted">Anonymous counts: no names, emails or IP addresses. The same device replaying a track within 10 minutes counts once.</p>
-      {!artist ? <p className="muted">No artist profile yet. <Link href="/upload">Upload a track</Link>.</p> : (
+      {!artist ? <div className="empty card"><p className="empty-title">No artist profile yet</p><p className="muted">Set up your profile and upload a track to start counting plays.</p><Link className="btn btn-primary" href="/onboarding?next=/upload">Set up my artist profile</Link></div> : rows.length === 0 ? <div className="empty card"><p className="empty-title">No tracks yet</p><p className="muted">Plays show up here once a track is approved and on air.</p><Link className="btn btn-primary" href="/upload">Upload a track</Link></div> : (
         <>
           <dl className="stat-cards">
             <div className="card"><dt>Last 7 days</dt><dd data-stat="7d">{sum("plays_7d")}</dd></div>
