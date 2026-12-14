@@ -4,7 +4,7 @@ import { buildSchedule } from "../schedule-builder";
 import { getStorage } from "../storage";
 import { wordSimilarity, similarity } from "../trigram";
 import { mkdir, writeFile as writeFileAsync } from "node:fs/promises";
-import { TAKEDOWN_EMAIL } from "../config";
+import { MAX_PENDING_PER_ARTIST, MAX_TRACKS_PER_ARTIST, TAKEDOWN_EMAIL } from "../config";
 import type { ProfilePatch } from "../profile";
 import { nzDayRange, renderSummaryMarkdown, UUID_RE, type SummaryData } from "../summary";
 import type { Artist, DailySummary, OutboxRow, PendingItem, Profile, ScheduleRow, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
@@ -145,6 +145,15 @@ class MockRepoBase {
       artist = { id: crypto.randomUUID(), owner_id: viewer.id, name: viewer.displayName, slug: slugify(viewer.displayName) + "-" + viewer.id.slice(0, 4),
         bio: null, artwork_url: null, socials: {}, published: true, created_at: new Date().toISOString() };
       db.artists.push(artist);
+    }
+    if (viewer.role !== "admin") {
+      const active = db.tracks.filter((t) => t.artist_id === artist.id && !t.takedown_at && t.status !== "rejected");
+      if (active.filter((t) => t.status === "pending").length >= MAX_PENDING_PER_ARTIST) {
+        throw new RepoError(`You already have ${MAX_PENDING_PER_ARTIST} tracks waiting for review. Wait for approval before uploading more.`, 429);
+      }
+      if (active.length >= MAX_TRACKS_PER_ARTIST) {
+        throw new RepoError(`You've reached the ${MAX_TRACKS_PER_ARTIST}-track limit per artist.`, 429);
+      }
     }
     const id = crypto.randomUUID();
     const objectPath = `${viewer.id}/${id}.mp3`;

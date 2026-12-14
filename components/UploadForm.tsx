@@ -15,6 +15,20 @@ function measureDuration(file: File): Promise<number | null> {
   });
 }
 
+function uploadWithProgress(url: string, headers: Record<string, string>, file: File, onProgress: (pct: number) => void): Promise<boolean> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+    };
+    xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300);
+    xhr.onerror = () => resolve(false);
+    xhr.send(file);
+  });
+}
+
 export function UploadForm({ genres }: { genres: string[] }) {
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -25,6 +39,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
   const [licence, setLicence] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
+  const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<{ id: string; title: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -36,6 +51,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
     setFormError(null);
     if (!file) return;
     setState("sending");
+    setProgress(0);
     const duration_s = await measureDuration(file);
     const res = await fetch("/api/uploads", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -44,8 +60,9 @@ export function UploadForm({ genres }: { genres: string[] }) {
     });
     const data = await res.json();
     if (!res.ok) { setErrors(data.errors ?? {}); setFormError(data.error ?? "Upload failed"); setState("idle"); return; }
-    const put = await fetch(data.upload.url, { method: "PUT", headers: data.upload.headers, body: file });
-    if (!put.ok) { setFormError("The file didn't upload. Try again."); setState("idle"); return; }
+    const ok = await uploadWithProgress(data.upload.url, data.upload.headers ?? {}, file, setProgress);
+    if (!ok) { setFormError("The file didn't upload. Try again."); setState("idle"); return; }
+    setProgress(100);
     setResult({ id: data.track.id, title: data.track.title });
     setState("done");
   }
@@ -107,8 +124,13 @@ export function UploadForm({ genres }: { genres: string[] }) {
       </fieldset>
 
       {formError ? <p className="field-error" role="alert">{formError}</p> : null}
+      {state === "sending" ? (
+        <div className="upload-progress" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} aria-label="Upload progress">
+          <div className="upload-progress-bar" style={{ width: `${progress}%` }} />
+        </div>
+      ) : null}
       <button className="btn btn-primary btn-lg" type="submit" disabled={!canSubmit} aria-describedby="submit-help">
-        {state === "sending" ? "Uploading…" : "Submit for review"}
+        {state === "sending" ? `Uploading… ${progress}%` : "Submit for review"}
       </button>
       {!rightsDone ? <p id="submit-help" className="muted small">Submit unlocks once every rights question is answered.</p> : <p id="submit-help" className="muted small">Your track lands as pending and is reviewed before it plays.</p>}
     </form>

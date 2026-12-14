@@ -1,5 +1,6 @@
 // Supabase-mode repo. All user-facing reads/writes go through the user's session, so Postgres RLS enforces the rules.
 // Exercised end to end against a local Supabase stack (supabase start) by scripts/e2e-supabase.mjs, locally and in CI.
+import { MAX_PENDING_PER_ARTIST, MAX_TRACKS_PER_ARTIST } from "../config";
 import { getStorage } from "../storage";
 import { supabaseServer } from "../supabase/server";
 import type { ProfilePatch } from "../profile";
@@ -81,6 +82,17 @@ export class SupabaseRepo implements Repo {
       fail(ins.error, 403);
       artist = ins.data;
     }
+    if (viewer.role !== "admin") {
+      const { data: existing, error: countErr } = await sb.from("tracks").select("status").eq("artist_id", (artist as Artist).id).is("takedown_at", null).neq("status", "rejected");
+      fail(countErr);
+      const rows = (existing ?? []) as { status: string }[];
+      if (rows.filter((r) => r.status === "pending").length >= MAX_PENDING_PER_ARTIST) {
+        throw new RepoError(`You already have ${MAX_PENDING_PER_ARTIST} tracks waiting for review. Wait for approval before uploading more.`, 429);
+      }
+      if (rows.length >= MAX_TRACKS_PER_ARTIST) {
+        throw new RepoError(`You've reached the ${MAX_TRACKS_PER_ARTIST}-track limit per artist.`, 429);
+      }
+    }
     const id = crypto.randomUUID();
     const objectPath = `${viewer.id}/${id}.mp3`;
     const { data: track, error } = await sb.from("tracks").insert({ id, artist_id: (artist as Artist).id, title: input.title, genre: input.genre,
@@ -130,8 +142,10 @@ export class SupabaseRepo implements Repo {
   }
   async runNightlyBuild(): Promise<NightlyResult> {
     // In Supabase mode the nightly build is a pg_cron job inside Postgres ('nuvu-nightly-schedule', 11:05 UTC).
-    // The web app holds no service-role key, so it cannot (and does not need to) trigger it.
-    return { status: "delegated", detail: "pg_cron job nuvu-nightly-schedule runs public.build_daily_schedule() daily at 11:05 UTC" };
+    // Run a lightweight API read here so Vercel's daily cron counts as Supabase API activity and prevents 7-day free-tier auto-pause.
+    const sb = await supabaseServer();
+    await sb.from("tracks").select("id").limit(1);
+    return { status: "delegated", detail: "pg_cron job nuvu-nightly-schedule runs public.build_daily_schedule() daily at 11:05 UTC (keep-alive ok)" };
   }
   async recordPlay(trackId: string, clientHash: string | null) {
     const sb = await supabaseServer();

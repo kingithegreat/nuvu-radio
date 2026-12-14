@@ -15,7 +15,8 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <h1 className="page-title">Sign in</h1>
       <SignInPanel demoUsers={users} current={viewer?.displayName ?? null} next={next?.startsWith("/") ? next : "/"}
         google={supabaseConfigured() && process.env.NEXT_PUBLIC_GOOGLE_AUTH === "on"}
-        initialError={params.error === "link" ? "That sign-in link expired or was opened in a different browser. Request a new link or enter the 6-digit code from the email." : null} />
+        magicLinkEnabled={process.env.NEXT_PUBLIC_MAGIC_LINK_AUTH !== "off"}
+        initialError={params.error === "link" ? "That sign-in link expired or was opened in a different browser. Sign in with your email and password instead." : null} />
     </main>
   );
 }
