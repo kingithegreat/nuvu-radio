@@ -54,7 +54,7 @@ function save(db: MockDb) {
 
 function withArtist(db: MockDb, t: Track): TrackWithArtist {
   const a = db.artists.find((x) => x.id === t.artist_id)!;
-  return { ...t, artist: { id: a.id, name: a.name, slug: a.slug, published: a.published } };
+  return { ...t, artist: { id: a.id, name: a.name, slug: a.slug, published: a.published, artwork_url: a.artwork_url, emoji: a.emoji ?? null } };
 }
 const artistOf = (db: MockDb, t: Track) => db.artists.find((a) => a.id === t.artist_id);
 
@@ -252,6 +252,7 @@ export class MockRepo extends MockRepoBase implements Repo {
     if (!a) throw new RepoError("Upload a track first to create your artist profile", 404);
     a.name = patch.name; a.bio = patch.bio; a.socials = patch.socials as Record<string, string>;
     if (patch.artwork_url !== undefined) a.artwork_url = patch.artwork_url;
+    if (patch.emoji !== undefined) a.emoji = patch.emoji;
     save(db);
     return a;
   }

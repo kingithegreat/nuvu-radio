@@ -12,7 +12,7 @@ export interface TakedownRequest extends TakedownInput { id: string; track_id: s
 export interface OutboxRow { id: string; to_address: string; subject: string; body: string; kind: string; related_id: string | null; status: "queued" | "sent" | "failed"; created_at: string }
 export interface Artist {
   id: string; owner_id: string | null; name: string; slug: string; bio: string | null;
-  artwork_url: string | null; socials: Record<string, string>; published: boolean; created_at: string;
+  artwork_url: string | null; emoji?: string | null; socials: Record<string, string>; published: boolean; created_at: string;
 }
 
 export interface Track {
@@ -31,14 +31,14 @@ export interface Verdict {
 
 export interface ScheduleRow { id: number; track_id: string; starts_at: string; ends_at: string; built_at: string; build_id: string }
 
-export interface TrackWithArtist extends Track { artist: Pick<Artist, "id" | "name" | "slug" | "published"> }
+export interface TrackWithArtist extends Track { artist: Pick<Artist, "id" | "name" | "slug" | "published" | "artwork_url" | "emoji"> }
 export interface PendingItem extends TrackWithArtist { verdicts: Verdict[] }
 
 export interface SearchHit { kind: "artist" | "track"; id: string; title: string; subtitle: string; artist_slug: string; score: number }
 
 export interface PublicTrack {
   id: string; title: string; genre: string | null; duration_s: number; is_test_audio: boolean;
-  artist: { name: string; slug: string }; audio_url: string;
+  artist: { name: string; slug: string; artwork_url?: string | null; emoji?: string | null }; audio_url: string;
   /** HLS playlist (NR-14) when the auditor has produced one; progressive MP3 (audio_url) is the fallback. */
   hls_url: string | null;
 }

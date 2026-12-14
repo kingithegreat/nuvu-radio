@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Manrope, Unbounded } from "next/font/google";
+import { Bangers, Bebas_Neue, Caveat, Manrope, Orbitron, Playfair_Display, Unbounded } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { PlayerBar } from "@/components/player/PlayerBar";
@@ -13,6 +13,11 @@ import "./globals.css";
 
 const display = Unbounded({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-display", display: "swap" });
 const body = Manrope({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-body", display: "swap" });
+const hiphop = Bangers({ subsets: ["latin"], weight: "400", variable: "--font-hiphop", display: "swap" });
+const soul = Playfair_Display({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-soul", display: "swap" });
+const lofi = Caveat({ subsets: ["latin"], weight: "700", variable: "--font-lofi", display: "swap" });
+const electro = Orbitron({ subsets: ["latin"], weight: ["600", "800"], variable: "--font-electro", display: "swap" });
+const rock = Bebas_Neue({ subsets: ["latin"], weight: "400", variable: "--font-rock", display: "swap" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
@@ -30,7 +35,7 @@ export const dynamic = "force-dynamic";
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const initial = await getNowPlaying(await getRepo()).catch(() => null);
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    <html lang="en" className={`${display.variable} ${body.variable} ${hiphop.variable} ${soul.variable} ${lofi.variable} ${electro.variable} ${rock.variable}`}>
       <body>
         <a href="#main" className="skip-link">Skip to content</a>
         <PlayerProvider initial={initial}>

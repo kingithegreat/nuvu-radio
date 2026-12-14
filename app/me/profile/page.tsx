@@ -20,7 +20,7 @@ export default async function Profile() {
       {artist ? (
         <>
           <p className="muted">This is what listeners see on <Link href={`/artist/${artist.slug}`}>your artist page</Link>.</p>
-          <ProfileForm artist={{ id: artist.id, name: artist.name, slug: artist.slug, bio: artist.bio, artwork_url: artist.artwork_url, socials: artist.socials ?? {} }} />
+          <ProfileForm artist={{ id: artist.id, name: artist.name, slug: artist.slug, bio: artist.bio, artwork_url: artist.artwork_url, emoji: artist.emoji ?? null, socials: artist.socials ?? {} }} />
         </>
       ) : <p className="muted">Your public artist page is created with your first upload. <Link href="/upload">Upload a track</Link>.</p>}
     </main>

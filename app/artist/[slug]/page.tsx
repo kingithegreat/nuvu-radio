@@ -35,7 +35,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ slug: s
         <Artwork seed={artist.id} label={artist.name} size="lg" src={artist.artwork_url} />
         <div className="stack-sm">
           <p className="eyebrow muted">Artist</p>
-          <h1 className="page-title">{artist.name}</h1>
+          <h1 className="page-title">{artist.emoji ? `${artist.emoji} ` : ""}{artist.name}</h1>
           {artist.bio ? <p className="muted">{artist.bio}</p> : null}
           {Object.keys(artist.socials ?? {}).length ? (
             <ul className="social-links" aria-label={`${artist.name} links`}>
@@ -55,7 +55,7 @@ export default async function ArtistPage({ params }: { params: Promise<{ slug: s
               const pub = isPublicTrack(t, artist);
               return (
                 <li key={t.id} id={`t-${t.id}`} className="list-row">
-                  {pub ? <PlayTrackButton track={toPublic({ ...t, artist: { id: artist.id, name: artist.name, slug: artist.slug, published: artist.published } })} /> : <span className="icon-btn icon-btn-off" aria-hidden="true">·</span>}
+                  {pub ? <PlayTrackButton track={toPublic({ ...t, artist: { id: artist.id, name: artist.name, slug: artist.slug, published: artist.published, artwork_url: artist.artwork_url, emoji: artist.emoji ?? null } })} /> : <span className="icon-btn icon-btn-off" aria-hidden="true">·</span>}
                   <span className="queue-meta">
                     {pub ? <a className="queue-title" href={`/track/${t.id}`}>{t.title}</a> : <span className="queue-title">{t.title}</span>}
                     <span className="muted small">{t.genre}{t.duration_s ? ` · ${mmss(Number(t.duration_s))}` : ""}</span>

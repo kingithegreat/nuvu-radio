@@ -6,7 +6,9 @@ const URL_RE = /^https:\/\/[A-Za-z0-9.-]+\.[A-Za-z]{2,}(\/[^\s<>"]*)?$/;
 export const ARTWORK_MAX_BYTES = 2 * 1024 * 1024;
 export const ARTWORK_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-export interface ProfilePatch { name: string; bio: string | null; socials: Partial<Record<SocialKey, string>> }
+export const ARTIST_EMOJIS = ["🎤", "🔥", "🎧", "🎹", "🎸", "🥁", "⚡", "🌙", "🌊", "💎", "👑", "🛸", "🌴", "🎶", "🖤", "✨"] as const;
+
+export interface ProfilePatch { name: string; bio: string | null; emoji?: string | null; socials: Partial<Record<SocialKey, string>> }
 
 export function validateProfile(input: unknown): { ok: true; value: ProfilePatch } | { ok: false; errors: Record<string, string> } {
   const o = (input ?? {}) as Record<string, unknown>;
@@ -15,6 +17,8 @@ export function validateProfile(input: unknown): { ok: true; value: ProfilePatch
   if (name.length < 2 || name.length > 80) errors.name = "Name must be 2 to 80 characters.";
   const bioRaw = typeof o.bio === "string" ? o.bio.trim() : "";
   if (bioRaw.length > 600) errors.bio = "Keep the bio under 600 characters.";
+  const emojiRaw = typeof o.emoji === "string" ? o.emoji.trim() : "";
+  if (emojiRaw.length > 16) errors.emoji = "Pick a single emoji.";
   const socials: Partial<Record<SocialKey, string>> = {};
   const s = (o.socials ?? {}) as Record<string, unknown>;
   for (const [k, v] of Object.entries(s)) {
@@ -24,7 +28,9 @@ export function validateProfile(input: unknown): { ok: true; value: ProfilePatch
     if (url.length > 200 || !URL_RE.test(url)) errors["socials." + k] = "Use a full https:// link.";
     else socials[k as SocialKey] = url;
   }
-  return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: { name, bio: bioRaw || null, socials } };
+  const value: ProfilePatch = { name, bio: bioRaw || null, socials };
+  if (o.emoji !== undefined) value.emoji = emojiRaw || null;
+  return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value };
 }
 
 export function sniffImage(bytes: Uint8Array): (typeof ARTWORK_TYPES)[number] | null {

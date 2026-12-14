@@ -30,8 +30,8 @@ export default async function Home() {
             {artists.map((a) => (
               <li key={a.id}>
                 <Link href={`/artist/${a.slug}`} className="artist-card">
-                  <Artwork seed={a.id} label={a.name} size="md" />
-                  <span className="artist-card-name">{a.name}</span>
+                  <Artwork seed={a.id} label={a.name} size="md" src={a.artwork_url} />
+                  <span className="artist-card-name">{a.emoji ? `${a.emoji} ` : ""}{a.name}</span>
                   <span className="muted small">{a.track_count} track{a.track_count === 1 ? "" : "s"}</span>
                 </Link>
               </li>

@@ -9,7 +9,7 @@ import type { Artist, DailySummary, OutboxRow, PendingItem, SearchHit, StatRow, 
 import { slugify, type ValidUpload } from "../validation";
 import { NIGHTLY, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
 
-const TRACK_WITH_ARTIST = "*, artist:artists!inner(id,name,slug,published)";
+const TRACK_WITH_ARTIST = "*, artist:artists!inner(id,name,slug,published,artwork_url,emoji)";
 // Database guards (migration 20261214070000_hardening_r3) raise "quota: ..." and "rate_limited: ..." messages.
 // Those become HTTP 429 with the plain-English text, instead of a generic 400/403.
 const LIMIT_RE = /^(quota|rate_limited):\s*/;
@@ -170,6 +170,7 @@ export class SupabaseRepo implements Repo {
     const sb = await supabaseServer();
     const row: Record<string, unknown> = { name: patch.name, bio: patch.bio, socials: patch.socials };
     if (patch.artwork_url !== undefined) row.artwork_url = patch.artwork_url;
+    if (patch.emoji !== undefined) row.emoji = patch.emoji;
     const { data, error } = await sb.from("artists").update(row).eq("owner_id", viewer.id).select("*").limit(1).maybeSingle();
     fail(error, 400);
     if (!data) throw new RepoError("Upload a track first to create your artist profile", 404);
