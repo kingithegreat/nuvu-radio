@@ -271,6 +271,29 @@ try {
   check("NR-16.google", "Continue with Google goes through Supabase Auth to accounts.google.com (dummy client id locally)",
     gu?.hostname === "accounts.google.com" && Boolean(gu.searchParams.get("client_id")), { host: gu?.hostname, client_id: gu?.searchParams.get("client_id"), redirect_uri: gu?.searchParams.get("redirect_uri") });
 
+  // ---------- R3 hardening: quota, takedown rate limit, storage-only-with-a-track, no client calls to internal functions ----------
+  {
+    const body = { title: "R3 quota probe", genre: "Electronic", filename: "probe.mp3", mime: "audio/mpeg", size_bytes: 1000, duration_s: 30, rights_owner_ok: true, ai_made: "no", accept_licence: true };
+    const codes = [];
+    let msg = "";
+    for (let i = 0; i < 8 && !codes.includes(429); i++) {
+      const res = await ctxA.request.post(`${BASE}/api/uploads`, { data: body });
+      codes.push(res.status());
+      if (res.status() === 429) msg = (await res.json()).error ?? "";
+    }
+    const [pendA] = await q("select count(*)::int n from tracks t join artists a on a.id = t.artist_id where a.owner_id = $1 and t.status = 'pending'", [userA.id]);
+    check("R3.quota", "6th waiting upload is refused with HTTP 429 and a plain-English message (limit 5 waiting tracks per artist)",
+      codes.includes(429) && pendA.n === 5 && /waiting for review/.test(msg), { codes, pending_in_db: pendA.n, message: msg });
+    const [uB] = await q("select id from auth.users where email = $1", [EMAIL_B]);
+    const free = await sbB.storage.from("tracks").upload(`${uB.id}/free-${stamp}.mp3`, new Blob([Buffer.from("x")], { type: "audio/mpeg" }));
+    check("R3.storage", "uploading audio straight to Storage without a tracks row (skipping the quota) is denied", Boolean(free.error), { error: free.error?.message ?? "allowed!" });
+    const tdBody = { track_ref: "R3 rate-limit probe", claimant_name: "Rate Probe", claimant_email: `probe-${stamp}@e2e.nuvu.test`, relationship: "owner", details: "Probe request for the rate limit.", good_faith: true };
+    const tdCodes = [];
+    for (let i = 0; i < 4; i++) tdCodes.push((await fetch(`${BASE}/api/takedown`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(tdBody) })).status);
+    check("R3.takedown-rate", "takedown form: 3 requests per email per hour, the 4th gets HTTP 429", tdCodes.join() === "200,200,200,429", { codes: tdCodes });
+    const internal = await Promise.all([anon.rpc("handle_new_user"), anon.rpc("guard_takedown_rate"), sbB.rpc("app_limit", { p_key: "x", p_default: 1 }), anon.rpc("build_daily_schedule")]);
+    check("R3.rpc-closed", "clients cannot call internal trigger functions or admin RPCs as anon through the API", internal.every((x) => Boolean(x.error)), { errors: internal.map((x) => x.error?.code ?? "none") });
+  }
   // ---------- NR-13: service key never reaches the app ----------
   let bundle = "";
   try { bundle = execFileSync("node", ["scripts/check-client-bundle.mjs"], { env: { ...process.env, SUPABASE_SERVICE_ROLE_KEY: SERVICE }, encoding: "utf8" }); check("NR-13.bundle", "service-role key absent from .next (client + server output)", /PASS/.test(bundle), { out: bundle.trim().split("\n").slice(-1)[0] }); }
