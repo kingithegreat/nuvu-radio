@@ -57,6 +57,13 @@ export interface Repo {
   createMyArtist(viewer: Viewer, patch: ProfilePatch & { artwork_url?: string | null }): Promise<Artist>;
   /** Deletes the caller's account, artist profile and every track (audio files included where the backend allows). */
   deleteMyAccount(viewer: Viewer): Promise<{ tracks: number }>;
+  // Vinyl customisation. Reads return empty maps before the migration is applied.
+  vinylStyles(trackIds: string[]): Promise<Map<string, import("../vinyl").VinylStyle>>;
+  /** The caller's artist default plus their own tracks (for the pickers). */
+  myVinyl(viewer: Viewer): Promise<{ artist: import("../vinyl").VinylPatch | null; artwork_url: string | null; name: string } | null>;
+  saveMyVinyl(viewer: Viewer, vinyl: import("../vinyl").VinylPatch | null): Promise<void>;
+  /** Per-track override; only the owning artist (or an admin). */
+  setTrackVinyl(viewer: Viewer, trackId: string, vinyl: import("../vinyl").VinylPatch | null): Promise<void>;
 }
 
 export class RepoError extends Error {

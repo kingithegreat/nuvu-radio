@@ -631,3 +631,132 @@ dialog::backdrop { background: rgb(4 4 10 / 0.72); backdrop-filter: blur(6px); }
 .link-btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; border-radius: 6px; }
 .alert:focus { outline: none; }
 @media (pointer: coarse) { .bg-chip { min-height: 44px; } }
+
+/* Vinyl v2: realistic grooves, fixed light sweep, artwork label, custom finishes */
+.vinyl-v2 { background: none; overflow: visible; container-type: inline-size; isolation: isolate; }
+.vinyl-rotor { position: absolute; inset: 0; border-radius: 50%; animation: spin 18s linear infinite; animation-play-state: paused; will-change: transform; }
+.vinyl-v2[data-spinning="true"] .vinyl-rotor { animation-play-state: running; }
+.vinyl-disc {
+  position: absolute; inset: 0; border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #171722 0%, #0b0b12 46%, #13131e 56%, #09090f 74%, #141422 92%, #07070c 100%);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--v-primary) 55%, transparent),
+    0 0 38px -6px color-mix(in srgb, var(--v-primary) 55%, transparent),
+    0 18px 40px -18px rgb(0 0 0 / 0.9),
+    inset 0 0 24px rgb(0 0 0 / 0.85);
+}
+.vinyl-v2[data-finish="coloured"] .vinyl-disc {
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--vx-colour) 70%, #000) 0%, var(--vx-colour) 42%, color-mix(in srgb, var(--vx-colour) 78%, #000) 70%, color-mix(in srgb, var(--vx-colour) 55%, #000) 100%);
+}
+.vinyl-v2[data-finish="translucent"] .vinyl-disc {
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--vx-colour) 55%, transparent) 0%, color-mix(in srgb, var(--vx-colour) 42%, transparent) 60%, color-mix(in srgb, var(--vx-colour) 62%, #0000) 100%),
+    radial-gradient(circle at 50% 50%, #1a1a26, #0b0b12);
+  opacity: 1;
+  backdrop-filter: none;
+}
+.vinyl-v2[data-finish="translucent"] .vinyl-grooves { opacity: 0.55; }
+.vinyl-v2[data-finish="splatter"] .vinyl-disc {
+  background:
+    radial-gradient(circle at 22% 30%, var(--vx-colour) 0 2.2%, transparent 2.6%),
+    radial-gradient(circle at 70% 18%, #fff 0 1.2%, transparent 1.6%),
+    radial-gradient(circle at 82% 62%, var(--vx-colour) 0 3.4%, transparent 3.8%),
+    radial-gradient(circle at 34% 80%, var(--v-accent) 0 2%, transparent 2.4%),
+    radial-gradient(circle at 60% 40%, var(--vx-colour) 0 1.4%, transparent 1.8%),
+    radial-gradient(circle at 14% 62%, #fff 0 1%, transparent 1.4%),
+    radial-gradient(circle at 48% 12%, var(--v-accent) 0 1.6%, transparent 2%),
+    radial-gradient(circle at 88% 36%, var(--vx-colour) 0 1.8%, transparent 2.2%),
+    radial-gradient(circle at 26% 52%, #fff 0 0.9%, transparent 1.3%),
+    radial-gradient(circle at 66% 86%, var(--vx-colour) 0 2.6%, transparent 3%),
+    radial-gradient(circle at 52% 66%, var(--v-accent) 0 1.1%, transparent 1.5%),
+    radial-gradient(circle at 40% 30%, var(--vx-colour) 0 1.3%, transparent 1.7%),
+    radial-gradient(circle at 50% 50%, #171722 0%, #0b0b12 46%, #101019 74%, #07070c 100%);
+}
+.vinyl-v2 .vinyl-grooves {
+  inset: 1.5%;
+  background:
+    repeating-radial-gradient(circle at center, rgb(255 255 255 / 0.05) 0 0.6px, rgb(0 0 0 / 0.22) 0.8px 1.6px, transparent 1.8px 3px),
+    repeating-radial-gradient(circle at center, transparent 0 17px, rgb(0 0 0 / 0.35) 17.5px 18.5px, transparent 19px 26px);
+  -webkit-mask-image: radial-gradient(circle, transparent 0 29%, #000 30% 97%, transparent 99%);
+  mask-image: radial-gradient(circle, transparent 0 29%, #000 30% 97%, transparent 99%);
+}
+.vinyl-v2[data-finish="coloured"] .vinyl-grooves, .vinyl-v2[data-finish="translucent"] .vinyl-grooves {
+  background:
+    repeating-radial-gradient(circle at center, rgb(255 255 255 / 0.14) 0 0.6px, rgb(0 0 0 / 0.16) 0.8px 1.6px, transparent 1.8px 3px),
+    repeating-radial-gradient(circle at center, transparent 0 17px, rgb(0 0 0 / 0.22) 17.5px 18.5px, transparent 19px 26px);
+}
+/* Light stays put while the record turns: two soft wedges of reflected light. */
+.vinyl-v2 .vinyl-sheen {
+  z-index: 3;
+  background:
+    conic-gradient(from 200deg, transparent 0deg 18deg, rgb(255 255 255 / 0.16) 42deg, rgb(255 255 255 / 0.04) 60deg, transparent 78deg 196deg, rgb(255 255 255 / 0.13) 222deg, rgb(255 255 255 / 0.03) 240deg, transparent 258deg 360deg),
+    radial-gradient(circle at 32% 22%, rgb(255 255 255 / 0.10), transparent 42%);
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(circle, transparent 0 28.5%, #000 29.5%);
+  mask-image: radial-gradient(circle, transparent 0 28.5%, #000 29.5%);
+}
+.vinyl-edge { position: absolute; inset: 0; border-radius: 50%; z-index: 4; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.10), inset 0 -2px 6px rgb(0 0 0 / 0.6), inset 0 2px 4px rgb(255 255 255 / 0.06); }
+.vinyl-v2 .vinyl-rim { z-index: 1; }
+/* Artwork fills the centre label; text sits in a readable band at the bottom. */
+.vinyl-label-image { padding: 0; overflow: hidden; }
+.vinyl-label-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; z-index: 0; }
+.vinyl-label-shade { position: absolute; inset: 0; z-index: 1; border-radius: 50%;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.05) 35%, rgb(0 0 0 / 0.62) 100%); }
+.vinyl-label-image .vinyl-artist, .vinyl-label-image .vinyl-track { position: relative; z-index: 2; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 0.9), 0 0 10px rgb(0 0 0 / 0.6); }
+.vinyl-label-image { justify-content: flex-end; padding-bottom: 15%; }
+.vinyl-label-custom { background: radial-gradient(circle at 30% 22%, color-mix(in srgb, var(--vx-label) 88%, #fff), var(--vx-label) 75%, color-mix(in srgb, var(--vx-label) 70%, #000) 100%); color: var(--vx-ink); text-shadow: none; }
+.vinyl-label-custom .vinyl-stamp { color: var(--vx-ink); background: color-mix(in srgb, var(--vx-ink) 14%, transparent); }
+.vinyl-label-custom.vinyl-label-image .vinyl-artist, .vinyl-label-custom.vinyl-label-image .vinyl-track { color: #fff; }
+.vinyl-emoji-onlabel { position: absolute; z-index: 3; right: 14%; top: 12%; font-size: 1.1rem; }
+.vinyl-v2 .vinyl-hole {
+  z-index: 5; width: 7.5%; height: 7.5%; opacity: 1;
+  background: radial-gradient(circle at 40% 35%, #1c1c28, #05050a 70%);
+  border: 1.5px solid rgb(255 255 255 / 0.55);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.45), inset 0 1px 2px rgb(0 0 0 / 0.9);
+}
+/* Label text styles */
+.vinyl-v2[data-text="classic"] .vinyl-artist, .vinyl-v2[data-text="classic"] .vinyl-emblem { font-family: Georgia, "Times New Roman", serif; letter-spacing: 0.01em; font-style: italic; }
+.vinyl-v2[data-text="bold"] .vinyl-artist { font-family: Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif; letter-spacing: 0.06em; text-transform: uppercase; }
+.vinyl-v2[data-text="script"] .vinyl-artist { font-family: "Segoe Script", "Brush Script MT", "Apple Chancery", cursive; letter-spacing: 0; }
+.vinyl-v2[data-text="mono"] .vinyl-artist, .vinyl-v2[data-text="mono"] .vinyl-track { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; letter-spacing: 0.04em; }
+.vinyl-preview { width: min(64vw, 230px); }
+.vinyl-preview .vinyl-artist { font-size: clamp(0.78rem, 4.2cqw, 1rem); }
+@container (max-width: 250px) {
+  .vinyl-stamp, .vinyl-rpm { display: none; }
+  .vinyl-avatar { width: 32px; height: 32px; }
+}
+@media (prefers-reduced-motion: reduce) { .vinyl-rotor { animation: none !important; } }
+
+/* Vinyl picker */
+.vinyl-picker { padding: 0; margin-top: 16px; }
+.vinyl-picker-summary { cursor: pointer; padding: 14px 16px; min-height: 44px; display: flex; flex-direction: column; gap: 2px; list-style-position: inside; }
+.vinyl-picker-title { font-weight: 700; }
+.vinyl-picker-body { display: grid; gap: 18px; padding: 4px 16px 16px; }
+@media (min-width: 640px) { .vinyl-picker-body { grid-template-columns: 240px 1fr; align-items: start; } }
+.vinyl-picker-preview { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.vinyl-picker-preview .vinyl { width: min(60vw, 220px); }
+.vinyl-fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.vinyl-fieldset legend { font-weight: 600; margin-bottom: 6px; }
+.vinyl-fieldset:disabled { opacity: 0.5; }
+.vinyl-fieldset-grid { grid-template-columns: 1fr; }
+@media (min-width: 480px) { .vinyl-fieldset-grid { grid-template-columns: 1fr 1fr; gap: 12px; } }
+.swatch-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.swatch { width: 44px; height: 44px; border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.35); cursor: pointer; outline-offset: 3px; padding: 0; }
+.swatch:focus-visible { outline: 2px solid var(--lime); }
+.swatch-genre { background: conic-gradient(#ffb703, #ff4f8b, #8b5cff, #22d3ee, #22c55e, #ffb703); }
+.vinyl-rotor { display: grid; place-items: center; }
+/* Label content stays upright and clear of the spindle while the record turns (one counter-rotating layer). */
+.vinyl-label-face { position: absolute; inset: 0; border-radius: 50%; display: flex; flex-direction: column; align-items: center; z-index: 2; }
+.vinyl-v2 .vinyl-label-face { animation: spin-reverse-plain 18s linear infinite; animation-play-state: paused; }
+.vinyl-v2[data-spinning="true"] .vinyl-label-face { animation-play-state: running; }
+@keyframes spin-reverse-plain { to { transform: rotate(-360deg); } }
+.vinyl-face-top { position: absolute; top: 7%; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.vinyl-face-bottom { position: absolute; bottom: 8%; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
+.vinyl-v2 .vinyl-label .vinyl-artist, .vinyl-v2 .vinyl-label .vinyl-track, .vinyl-v2 .vinyl-label .vinyl-rpm { max-width: 64%; }
+.vinyl-v2 .vinyl-emblem { font-size: 1.35rem; }
+.vinyl-label-image .vinyl-face-bottom { padding: 4px 0; }
+.vinyl-v2 .vinyl-hole { z-index: 5; }
+@media (prefers-reduced-motion: reduce) { .vinyl-label-face { animation: none !important; } }

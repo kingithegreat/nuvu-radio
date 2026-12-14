@@ -59,6 +59,8 @@ export function LiveHero() {
           artistName={cur?.artist.name ?? null}
           genre={cur?.genre ?? null}
           artworkUrl={cur?.artist.artwork_url ?? null}
+          trackArtworkUrl={cur?.artwork_url ?? null}
+          style={cur?.vinyl ?? null}
           emoji={cur?.artist.emoji ?? null}
           spinning={livePlaying}
         />

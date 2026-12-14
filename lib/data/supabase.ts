@@ -5,6 +5,7 @@ import { getStorage } from "../storage";
 import { supabaseServer } from "../supabase/server";
 import type { ProfilePatch } from "../profile";
 import type { ExplicitWindow } from "../explicit";
+import { cleanVinyl, resolveVinyl, type VinylPatch, type VinylStyle } from "../vinyl";
 import { UUID_RE } from "../summary";
 import type { Artist, DailySummary, OutboxRow, PendingItem, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
 import { slugify, type ValidUpload } from "../validation";
@@ -313,5 +314,46 @@ export class SupabaseRepo implements Repo {
     const { data, error } = await sb.from("profiles").update({ display_name: displayName }).eq("id", viewer.id).select("display_name").single();
     fail(error, 400);
     return { displayName: (data as { display_name: string }).display_name };
+  }
+
+  // ---------- Vinyl customisation (tolerant of the migration not being applied yet) ----------
+  async vinylStyles(trackIds: string[]) {
+    const out = new Map<string, VinylStyle>();
+    if (!trackIds.length) return out;
+    const sb = await supabaseServer();
+    const { data, error } = await sb.from("tracks").select("id, artist_id, vinyl").in("id", trackIds);
+    if (error || !data) return out;
+    const rows = data as { id: string; artist_id: string; vinyl: unknown }[];
+    const artistIds = [...new Set(rows.map((r) => r.artist_id))];
+    const artistVinyl = new Map<string, unknown>();
+    if (artistIds.length) {
+      const a = await sb.from("artists").select("id, vinyl").in("id", artistIds);
+      if (!a.error) for (const r of (a.data ?? []) as { id: string; vinyl: unknown }[]) artistVinyl.set(r.id, r.vinyl);
+    }
+    for (const r of rows) {
+      const av = artistVinyl.get(r.artist_id);
+      if (cleanVinyl(av) || cleanVinyl(r.vinyl)) out.set(r.id, resolveVinyl(av, r.vinyl));
+    }
+    return out;
+  }
+  async myVinyl(viewer: Viewer) {
+    const a = await this.getMyArtist(viewer) as (Artist & { vinyl?: unknown }) | null;
+    if (!a) return null;
+    return { artist: cleanVinyl(a.vinyl), artwork_url: a.artwork_url, name: a.name };
+  }
+  async saveMyVinyl(viewer: Viewer, vinyl: VinylPatch | null) {
+    const sb = await supabaseServer();
+    const { data, error } = await sb.from("artists").update({ vinyl }).eq("owner_id", viewer.id).select("id");
+    if (error && /vinyl/.test(error.message)) throw new RepoError("Record styles open shortly. Please try again later.", 503);
+    fail(error, 400);
+    if (!data?.length) throw new RepoError("Set up your artist profile first", 404);
+  }
+  async setTrackVinyl(viewer: Viewer, trackId: string, vinyl: VinylPatch | null) {
+    const sb = await supabaseServer();
+    // RLS: only the owning artist (or an admin) can update a track.
+    const { data, error } = await sb.from("tracks").update({ vinyl }).eq("id", trackId).select("id");
+    if (error && /vinyl/.test(error.message)) throw new RepoError("Record styles open shortly. Please try again later.", 503);
+    fail(error, 400);
+    if (!data?.length) throw new RepoError("Track not found", 404);
   }
 }

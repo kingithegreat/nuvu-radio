@@ -12,7 +12,8 @@ export interface TakedownRequest extends TakedownInput { id: string; track_id: s
 export interface OutboxRow { id: string; to_address: string; subject: string; body: string; kind: string; related_id: string | null; status: "queued" | "sent" | "failed"; created_at: string }
 export interface Artist {
   id: string; owner_id: string | null; name: string; slug: string; bio: string | null;
-  artwork_url: string | null; emoji?: string | null; socials: Record<string, string>; published: boolean; created_at: string;
+  artwork_url: string | null; emoji?: string | null; socials: Record<string, string>;
+  /** Vinyl customisation (artist default). Absent/null = genre defaults. */ vinyl?: unknown; published: boolean; created_at: string;
 }
 
 export interface Track {
@@ -48,6 +49,8 @@ export interface PublicTrack {
   hls_url: string | null;
   explicit: boolean;
   artwork_url: string | null;
+  /** Resolved record style (track override over artist default). Absent = genre defaults. */
+  vinyl?: import("./vinyl").VinylStyle | null;
 }
 
 export interface NowPlaying {

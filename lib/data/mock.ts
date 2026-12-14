@@ -6,6 +6,7 @@ import { wordSimilarity, similarity } from "../trigram";
 import { mkdir, writeFile as writeFileAsync } from "node:fs/promises";
 import { MAX_PENDING_PER_ARTIST, MAX_TRACKS_PER_ARTIST, TAKEDOWN_EMAIL } from "../config";
 import { slotAllowed, type ExplicitWindow } from "../explicit";
+import { cleanVinyl, resolveVinyl, type VinylPatch, type VinylStyle } from "../vinyl";
 import type { ProfilePatch } from "../profile";
 import { nzDayRange, renderSummaryMarkdown, UUID_RE, type SummaryData } from "../summary";
 import type { Artist, DailySummary, OutboxRow, PendingItem, Profile, ScheduleRow, SearchHit, StatRow, TakedownInput, TakedownRequest, Track, TrackWithArtist, Verdict, Viewer } from "../types";
@@ -417,5 +418,36 @@ export class MockRepo extends MockRepoBase implements Repo {
     if (p) p.display_name = displayName;
     save(db);
     return { displayName };
+  }
+
+  async vinylStyles(trackIds: string[]) {
+    const db = load();
+    const out = new Map<string, VinylStyle>();
+    for (const id of trackIds) {
+      const t = db.tracks.find((x) => x.id === id) as (Track & { vinyl?: unknown }) | undefined;
+      if (!t) continue;
+      const a = db.artists.find((x) => x.id === t.artist_id) as (Artist & { vinyl?: unknown }) | undefined;
+      if (cleanVinyl(a?.vinyl) || cleanVinyl(t.vinyl)) out.set(id, resolveVinyl(a?.vinyl, t.vinyl));
+    }
+    return out;
+  }
+  async myVinyl(viewer: Viewer) {
+    const a = load().artists.find((x) => x.owner_id === viewer.id) as (Artist & { vinyl?: unknown }) | undefined;
+    return a ? { artist: cleanVinyl(a.vinyl), artwork_url: a.artwork_url, name: a.name } : null;
+  }
+  async saveMyVinyl(viewer: Viewer, vinyl: VinylPatch | null) {
+    const db = load();
+    const a = db.artists.find((x) => x.owner_id === viewer.id) as (Artist & { vinyl?: unknown }) | undefined;
+    if (!a) throw new RepoError("Set up your artist profile first", 404);
+    a.vinyl = vinyl;
+    save(db);
+  }
+  async setTrackVinyl(viewer: Viewer, trackId: string, vinyl: VinylPatch | null) {
+    const db = load();
+    const t = db.tracks.find((x) => x.id === trackId) as (Track & { vinyl?: unknown }) | undefined;
+    const a = t ? db.artists.find((x) => x.id === t.artist_id) : undefined;
+    if (!t || !a || (a.owner_id !== viewer.id && viewer.role !== "admin")) throw new RepoError("Track not found", 404);
+    t.vinyl = vinyl;
+    save(db);
   }
 }

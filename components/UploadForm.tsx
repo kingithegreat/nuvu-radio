@@ -49,7 +49,13 @@ function uploadWithProgress(url: string, headers: Record<string, string>, file: 
   });
 }
 
-export function UploadForm({ genres }: { genres: string[] }) {
+import { VinylPicker } from "./VinylPicker";
+import type { VinylPatch } from "@/lib/vinyl";
+
+type ArtistVinyl = { name: string; artwork_url: string | null; emoji: string | null; vinyl: VinylPatch | null };
+
+export function UploadForm({ genres, artist = null }: { genres: string[]; artist?: ArtistVinyl | null }) {
+  const [vinyl, setVinyl] = useState<VinylPatch | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
   const [genre, setGenre] = useState("");
@@ -140,6 +146,8 @@ export function UploadForm({ genres }: { genres: string[] }) {
     if (!ok) { setFormError("The file didn't upload. Check your connection and try again."); setState("idle"); return; }
     setProgress(100);
     try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+    // Optional per-track record style. A failure here never fails the upload.
+    if (vinyl) await fetch("/api/me/tracks/" + data.track.id + "/vinyl", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ vinyl }) }).catch(() => null);
     setResult({ id: data.track.id, title: data.track.title });
     setState("done");
   }
@@ -234,6 +242,8 @@ export function UploadForm({ genres }: { genres: string[] }) {
         <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I certify I hold 100% of the streaming rights and agree to the <Link href="/licence" target="_blank" rel="noopener noreferrer">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link>.</span></label>
         {errors.accept_licence ? <p className="field-error">{errors.accept_licence}</p> : null}
       </fieldset>
+
+      {artist ? <VinylPicker mode="track" initial={null} artistDefault={artist.vinyl} artistName={artist.name} artworkUrl={artist.artwork_url} emoji={artist.emoji} genre={genre || null} title={title || null} onChange={setVinyl} /> : null}
 
       {limit ? <div className="alert alert-limit" role="alert"><strong>Upload limit reached</strong><p>{limit}</p></div> : null}
       {formError ? <p className="alert alert-error" role="alert">{formError}</p> : null}
