@@ -294,8 +294,8 @@ try {
       if (res.status() === 429) msg = (await res.json()).error ?? "";
     }
     const [pendA] = await q("select count(*)::int n from tracks t join artists a on a.id = t.artist_id where a.owner_id = $1 and t.status = 'pending'", [userA.id]);
-    check("R3.quota", "6th waiting upload is refused with HTTP 429 and a plain-English message (limit 5 waiting tracks per artist)",
-      codes.includes(429) && pendA.n === 5 && /waiting for review/.test(msg), { codes, pending_in_db: pendA.n, message: msg });
+    check("R3.quota", "4th waiting upload is refused with HTTP 429 and a plain-English message (limit 3 waiting tracks per artist)",
+      codes.includes(429) && pendA.n === 3 && /waiting for review/.test(msg), { codes, pending_in_db: pendA.n, message: msg });
     const [uB] = await q("select id from auth.users where email = $1", [EMAIL_B]);
     const free = await sbB.storage.from("tracks").upload(`${uB.id}/free-${stamp}.mp3`, new Blob([Buffer.from("x")], { type: "audio/mpeg" }));
     check("R3.storage", "uploading audio straight to Storage without a tracks row (skipping the quota) is denied", Boolean(free.error), { error: free.error?.message ?? "allowed!" });
