@@ -21,17 +21,23 @@ export default async function Home() {
       </section>
       <section aria-labelledby="artists">
         <h2 id="artists" className="section-title">Artists on Nuvu</h2>
-        <ul className="artist-grid">
-          {artists.map((a) => (
-            <li key={a.id}>
-              <Link href={`/artist/${a.slug}`} className="artist-card">
-                <Artwork seed={a.id} label={a.name} size="md" />
-                <span className="artist-card-name">{a.name}</span>
-                <span className="muted small">{a.track_count} track{a.track_count === 1 ? "" : "s"}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        {artists.length === 0 ? (
+          <div className="card">
+            <p className="muted">Our first wave of independent artists is going live soon. Want to be one of the first on air? <Link href="/upload">Upload your track</Link>.</p>
+          </div>
+        ) : (
+          <ul className="artist-grid">
+            {artists.map((a) => (
+              <li key={a.id}>
+                <Link href={`/artist/${a.slug}`} className="artist-card">
+                  <Artwork seed={a.id} label={a.name} size="md" />
+                  <span className="artist-card-name">{a.name}</span>
+                  <span className="muted small">{a.track_count} track{a.track_count === 1 ? "" : "s"}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section className="cta card" aria-labelledby="upload-cta">
         <div>

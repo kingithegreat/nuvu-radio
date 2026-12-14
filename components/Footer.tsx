@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BgPicker } from "./BgPicker";
 import { Wordmark } from "./Wordmark";
 
 export function Footer() {
@@ -16,7 +17,10 @@ export function Footer() {
           <Link href="/takedown">Takedown</Link>
         </nav>
       </div>
-      <p className="container muted small">Rotation currently plays generated test audio only. Legal pages are drafts, not legal advice.</p>
+      <div className="container footer-meta">
+        <BgPicker />
+        <p className="muted small">Independent artist radio. Legal pages are drafts, not legal advice.</p>
+      </div>
     </footer>
   );
 }

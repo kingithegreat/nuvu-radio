@@ -27,9 +27,48 @@ body {
   margin: 0; min-height: 100dvh; background: var(--ink-0); color: var(--fg);
   font-family: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5;
   padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 12px);
-  background-image: radial-gradient(900px 500px at 85% -10%, rgb(139 92 255 / 0.22), transparent 60%), radial-gradient(700px 400px at -10% 20%, rgb(255 79 139 / 0.12), transparent 60%);
+  background-image:
+    radial-gradient(900px 500px at 85% -10%, rgb(139 92 255 / 0.24), transparent 60%),
+    radial-gradient(700px 420px at -10% 20%, rgb(255 79 139 / 0.14), transparent 60%),
+    url("/bg-wave.svg");
+  background-repeat: no-repeat, no-repeat, no-repeat;
+  background-size: auto, auto, 100% 420px;
+  background-position: center, center, center 80px;
   background-attachment: fixed;
   overflow-x: clip;
+}
+html[data-bg="wave"] body {
+  background-image:
+    radial-gradient(850px 520px at 15% 10%, rgb(34 211 238 / 0.22), transparent 60%),
+    radial-gradient(850px 520px at 90% 80%, rgb(139 92 255 / 0.25), transparent 60%),
+    url("/bg-wave.svg");
+  background-size: auto, auto, 120% 520px;
+  background-position: center, center, center 40%;
+}
+html[data-bg="grid"] body {
+  background-image:
+    radial-gradient(760px 420px at 80% 0%, rgb(200 255 61 / 0.14), transparent 60%),
+    radial-gradient(720px 460px at 10% 85%, rgb(139 92 255 / 0.2), transparent 60%),
+    radial-gradient(rgb(255 255 255 / 0.08) 1px, transparent 1px);
+  background-repeat: no-repeat, no-repeat, repeat;
+  background-size: auto, auto, 28px 28px;
+  background-position: center, center, 0 0;
+}
+html[data-bg="aurora"] body {
+  background-image:
+    radial-gradient(900px 540px at 20% -5%, rgb(16 185 129 / 0.24), transparent 60%),
+    radial-gradient(800px 500px at 85% 25%, rgb(56 189 248 / 0.2), transparent 60%),
+    radial-gradient(760px 460px at 50% 100%, rgb(139 92 255 / 0.22), transparent 60%);
+  background-repeat: no-repeat;
+  background-size: auto;
+}
+html[data-bg="sunset"] body {
+  background-image:
+    radial-gradient(900px 520px at 85% -10%, rgb(255 181 71 / 0.22), transparent 60%),
+    radial-gradient(820px 500px at 15% 30%, rgb(255 79 139 / 0.22), transparent 60%),
+    radial-gradient(780px 460px at 50% 100%, rgb(139 92 255 / 0.2), transparent 60%);
+  background-repeat: no-repeat;
+  background-size: auto;
 }
 a { color: inherit; text-decoration-color: rgb(200 255 61 / 0.6); text-underline-offset: 3px; }
 a:hover { color: var(--lime); }
@@ -259,6 +298,11 @@ label { font-weight: 600; }
 .notice { padding: .6rem .8rem; border-radius: 10px; background: rgba(120,140,255,.12); }
 .upload-progress { height: 8px; border-radius: 999px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
 .upload-progress-bar { height: 100%; background: var(--grad); transition: width 0.15s ease-out; }
+.footer-meta { display: flex; flex-direction: column; gap: 10px; }
+.bg-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bg-chip { font: inherit; font-size: 0.78rem; font-weight: 600; color: var(--fg-muted); background: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; min-height: 32px; cursor: pointer; transition: border-color 0.15s ease, color 0.15s ease; }
+.bg-chip:hover { color: var(--fg); border-color: var(--violet); }
+.bg-chip-on { color: #0a0a12; background: var(--lime); border-color: var(--lime); }
 
 /* R2 mobile fit: keep the header and hero inside a 390px viewport (no layout-viewport widening on phones). */
 .hero > *, .header-row > * { min-width: 0; }

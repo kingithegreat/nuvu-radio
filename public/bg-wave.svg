@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 420" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8b5cff" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#ff4f8b" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#c8ff3d" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.18"/>
+      <stop offset="50%" stop-color="#8b5cff" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#ff4f8b" stop-opacity="0.16"/>
+    </linearGradient>
+  </defs>
+  <path fill="none" stroke="url(#g1)" stroke-width="2" d="M0,210 C180,120 360,300 540,210 C720,120 900,300 1080,210 C1260,120 1350,250 1440,210"/>
+  <path fill="none" stroke="url(#g2)" stroke-width="1.5" d="M0,245 C200,320 380,140 580,235 C780,330 960,145 1160,235 C1300,295 1380,210 1440,245"/>
+  <path fill="none" stroke="url(#g1)" stroke-width="1" stroke-opacity="0.6" d="M0,175 C220,90 420,270 640,175 C860,80 1060,275 1280,180 C1360,145 1410,165 1440,175"/>
+</svg>
