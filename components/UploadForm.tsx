@@ -1,9 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { RIGHTS_PROOF_LABELS, RIGHTS_PROOF_TYPES, type RightsProofType } from "@/lib/validation";
 
 type Errors = Record<string, string>;
-type Draft = { title: string; genre: string; owner: boolean; ai: "" | "yes" | "no"; suno: "" | "paid" | "free" | "not-suno"; licence: boolean };
+type Draft = {
+  title: string; genre: string; owner: boolean; ai: "" | "yes" | "no"; suno: "" | "paid" | "free" | "not-suno";
+  licence: boolean; proofType: "" | RightsProofType; proofNote: string; proofUrl: string; signature: string;
+};
 const DRAFT_KEY = "nuvu-upload-draft";
 
 function titleFromFilename(name: string): string {
@@ -52,6 +56,10 @@ export function UploadForm({ genres }: { genres: string[] }) {
   const [owner, setOwner] = useState(false);
   const [ai, setAi] = useState<"" | "yes" | "no">("");
   const [suno, setSuno] = useState<"" | "paid" | "free" | "not-suno">("");
+  const [proofType, setProofType] = useState<"" | RightsProofType>("");
+  const [proofNote, setProofNote] = useState("");
+  const [proofUrl, setProofUrl] = useState("");
+  const [signature, setSignature] = useState("");
   const [licence, setLicence] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
@@ -68,6 +76,10 @@ export function UploadForm({ genres }: { genres: string[] }) {
     if (typeof d.owner === "boolean") setOwner(d.owner);
     if (d.ai === "yes" || d.ai === "no") setAi(d.ai);
     if (d.suno === "paid" || d.suno === "free" || d.suno === "not-suno") setSuno(d.suno);
+    if (d.proofType && (RIGHTS_PROOF_TYPES as readonly string[]).includes(d.proofType)) setProofType(d.proofType);
+    if (d.proofNote) setProofNote(d.proofNote);
+    if (d.proofUrl) setProofUrl(d.proofUrl);
+    if (d.signature) setSignature(d.signature);
     if (typeof d.licence === "boolean") setLicence(d.licence);
     hydrated.current = true;
   }, []);
@@ -75,10 +87,10 @@ export function UploadForm({ genres }: { genres: string[] }) {
   useEffect(() => {
     if (!hydrated.current) return;
     try {
-      const draft: Draft = { title, genre, owner, ai, suno, licence };
+      const draft: Draft = { title, genre, owner, ai, suno, licence, proofType, proofNote, proofUrl, signature };
       sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch { /* ignore storage errors */ }
-  }, [title, genre, owner, ai, suno, licence]);
+  }, [title, genre, owner, ai, suno, licence, proofType, proofNote, proofUrl, signature]);
 
   function onFileChange(nextFile: File | null) {
     setFile(nextFile);
@@ -91,7 +103,8 @@ export function UploadForm({ genres }: { genres: string[] }) {
   }
 
   const effectiveTitle = title.trim() || (file ? titleFromFilename(file.name) : "");
-  const rightsDone = owner && ai !== "" && (ai === "no" || suno !== "") && licence;
+  const proofDone = Boolean(proofType && proofNote.trim().length >= 15 && signature.trim().length >= 2);
+  const rightsDone = owner && ai !== "" && (ai === "no" || suno !== "") && proofDone && licence;
   const canSubmit = Boolean(file && effectiveTitle && genre && rightsDone) && state !== "sending";
 
   async function submit(e: React.FormEvent) {
@@ -103,8 +116,12 @@ export function UploadForm({ genres }: { genres: string[] }) {
     const duration_s = await measureDuration(file);
     const res = await fetch("/api/uploads", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: effectiveTitle, genre, filename: file.name, size_bytes: file.size, mime: file.type, duration_s,
-        rights_owner_ok: owner, ai_made: ai || undefined, suno: suno || undefined, accept_licence: licence }),
+      body: JSON.stringify({
+        title: effectiveTitle, genre, filename: file.name, size_bytes: file.size, mime: file.type, duration_s,
+        rights_owner_ok: owner, ai_made: ai || undefined, suno: suno || undefined, accept_licence: licence,
+        rights_proof_type: proofType || undefined, rights_proof_note: proofNote,
+        rights_proof_url: proofUrl || undefined, rights_signature: signature,
+      }),
     });
     const data = await res.json();
     if (!res.ok) { setErrors(data.errors ?? {}); setFormError(data.error ?? "Upload failed"); setState("idle"); return; }
@@ -120,7 +137,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
     return (
       <div className="card stack" role="status">
         <h2 className="section-title">Uploaded: pending review</h2>
-        <p><strong>{result.title}</strong> is in the review queue with status <span className="badge badge-pending">pending</span>. It won&apos;t play on the station or on your page until an admin approves it.</p>
+        <p><strong>{result.title}</strong> is in the review queue with status <span className="badge badge-pending">pending</span>. It won&apos;t play on the station or on your page until an admin verifies your proof of rights and approves it.</p>
         <Link href="/me" className="btn btn-primary">See my tracks</Link>
       </div>
     );
@@ -149,7 +166,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
       </div>
 
       <fieldset className="rights">
-        <legend>Rights (all required)</legend>
+        <legend>Proof of rights (all required)</legend>
         <label className="check"><input type="checkbox" checked={owner} onChange={(e) => setOwner(e.target.checked)} /> <span>I own 100% of this recording, the beat and the lyrics (or have written permission for every part).</span></label>
         {errors.rights_owner_ok ? <p className="field-error">{errors.rights_owner_ok}</p> : null}
         <div className="radio-row" role="radiogroup" aria-labelledby="ai-q">
@@ -168,7 +185,33 @@ export function UploadForm({ genres }: { genres: string[] }) {
         ) : null}
         {suno === "free" ? <p className="field-warn">Free-plan Suno/Udio songs aren&apos;t licensed for broadcast, so they won&apos;t go into rotation.</p> : null}
         {errors.suno ? <p className="field-error">{errors.suno}</p> : null}
-        <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I agree to the <Link href="/licence" target="_blank" rel="noopener noreferrer">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link>.</span></label>
+
+        <div className="field">
+          <label htmlFor="rights-proof-type">How do you hold the rights to this track?</label>
+          <select id="rights-proof-type" value={proofType} onChange={(e) => setProofType(e.target.value as "" | RightsProofType)}>
+            <option value="">Choose proof type</option>
+            {RIGHTS_PROOF_TYPES.map((k) => <option key={k} value={k}>{RIGHTS_PROOF_LABELS[k]}</option>)}
+          </select>
+          {errors.rights_proof_type ? <p className="field-error">{errors.rights_proof_type}</p> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="rights-proof-note">Proof of ownership <span className="muted small">(required, min 15 chars)</span></label>
+          <textarea id="rights-proof-note" rows={3} maxLength={500} value={proofNote} onChange={(e) => setProofNote(e.target.value)}
+            placeholder="e.g. Recorded in FL Studio by me (vocals + beat); or beat leased from @producer on BeatStars (order #1234); or my Suno Pro track." />
+          {errors.rights_proof_note ? <p className="field-error">{errors.rights_proof_note}</p> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="rights-proof-url">Proof link <span className="muted small">(optional — SoundCloud, Bandcamp, Spotify, BeatStars licence, or DAW screenshot link)</span></label>
+          <input id="rights-proof-url" type="url" inputMode="url" maxLength={300} value={proofUrl} onChange={(e) => setProofUrl(e.target.value)} placeholder="https://" />
+          {errors.rights_proof_url ? <p className="field-error">{errors.rights_proof_url}</p> : null}
+        </div>
+        <div className="field">
+          <label htmlFor="rights-signature">Signed by <span className="muted small">(type your full name or legal artist name)</span></label>
+          <input id="rights-signature" maxLength={80} value={signature} onChange={(e) => setSignature(e.target.value)} placeholder="Your full name / artist name" />
+          {errors.rights_signature ? <p className="field-error">{errors.rights_signature}</p> : null}
+        </div>
+
+        <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I certify I hold 100% of the streaming rights and agree to the <Link href="/licence" target="_blank" rel="noopener noreferrer">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link>.</span></label>
         {errors.accept_licence ? <p className="field-error">{errors.accept_licence}</p> : null}
       </fieldset>
 
@@ -181,7 +224,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
       <button className="btn btn-primary btn-lg" type="submit" disabled={!canSubmit} aria-describedby="submit-help">
         {state === "sending" ? `Uploading… ${progress}%` : "Submit for review"}
       </button>
-      {!rightsDone ? <p id="submit-help" className="muted small">Submit unlocks once every rights question is answered.</p> : <p id="submit-help" className="muted small">Your track lands as pending and is reviewed before it plays.</p>}
+      {!rightsDone ? <p id="submit-help" className="muted small">Submit unlocks once every rights question, proof of ownership, and signature are completed.</p> : <p id="submit-help" className="muted small">Your track lands as pending and is reviewed before it plays.</p>}
     </form>
   );
 }

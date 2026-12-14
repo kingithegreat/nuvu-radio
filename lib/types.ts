@@ -21,6 +21,8 @@ export interface Track {
   suno_paid_plan: boolean | null; rights_owner_ok: boolean; is_test_audio: boolean;
   rejection_reason: string | null; takedown_at: string | null; created_at: string;
   hls_path?: string | null; hls_ready_at?: string | null;
+  rights_proof_type?: string | null; rights_proof_note?: string | null;
+  rights_proof_url?: string | null; rights_signature?: string | null;
 }
 
 export interface Verdict {

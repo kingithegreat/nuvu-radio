@@ -159,6 +159,8 @@ class MockRepoBase {
     const objectPath = `${viewer.id}/${id}.mp3`;
     const track: Track = { id, artist_id: artist.id, title: input.title, genre: input.genre, artwork_url: null, duration_s: input.duration_s,
       storage_path: objectPath, status: "pending", ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true,
+      rights_proof_type: input.rights_proof_type, rights_proof_note: input.rights_proof_note,
+      rights_proof_url: input.rights_proof_url, rights_signature: input.rights_signature,
       is_test_audio: false, rejection_reason: null, takedown_at: null, created_at: new Date().toISOString() };
     db.tracks.push(track);
     db.uploads.push({ id: crypto.randomUUID(), track_id: id, uploader_id: viewer.id, original_filename: input.filename, size_bytes: input.size_bytes, mime: input.mime, created_at: track.created_at });

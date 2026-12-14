@@ -56,6 +56,22 @@ export function AdminPanel({ pending, live, hiddenArtists, upcoming }: { pending
               <p className="muted small">{t.artist.name} · {t.genre} · AI-made: {t.ai_made ? "yes" : "no"}{t.ai_made ? ` · Suno/Udio paid plan: ${t.suno_paid_plan === null ? "not Suno/Udio" : t.suno_paid_plan ? "yes" : "no"}` : ""}</p>
             </header>
             <audio controls preload="none" src={`/api/audio/${t.id}?preview=1`} aria-label={`Preview ${t.title}`} />
+            <div className="verdict">
+              <span className={`badge ${t.rights_proof_note ? "badge-approved" : "badge-pending"}`}>
+                Proof of rights: {t.rights_proof_type ?? "not provided"}
+              </span>
+              {t.rights_proof_note ? (
+                <p className="small" style={{ marginTop: "8px" }}>{t.rights_proof_note}</p>
+              ) : (
+                <p className="field-warn small" style={{ marginTop: "8px" }}>No written proof of rights attached — verify with the artist before approving.</p>
+              )}
+              {t.rights_proof_url ? (
+                <p className="small"><a href={t.rights_proof_url} target="_blank" rel="noopener noreferrer nofollow">Open proof link ↗</a></p>
+              ) : null}
+              {t.rights_signature ? (
+                <p className="muted small">Signed by: <strong>{t.rights_signature}</strong></p>
+              ) : null}
+            </div>
             <VerdictView item={t} />
             <label className="sr-only" htmlFor={`r-${t.id}`}>Reason</label>
             <input id={`r-${t.id}`} placeholder="Reason (required to reject)" value={reasons[t.id] ?? ""} onChange={(e) => setReasons({ ...reasons, [t.id]: e.target.value })} />

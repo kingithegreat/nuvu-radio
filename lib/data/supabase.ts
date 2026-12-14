@@ -101,7 +101,9 @@ export class SupabaseRepo implements Repo {
     const id = crypto.randomUUID();
     const objectPath = `${viewer.id}/${id}.mp3`;
     const { data: track, error } = await sb.from("tracks").insert({ id, artist_id: (artist as Artist).id, title: input.title, genre: input.genre,
-      duration_s: input.duration_s, storage_path: objectPath, ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true }).select("*").single();
+      duration_s: input.duration_s, storage_path: objectPath, ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true,
+      rights_proof_type: input.rights_proof_type, rights_proof_note: input.rights_proof_note,
+      rights_proof_url: input.rights_proof_url, rights_signature: input.rights_signature }).select("*").single();
     fail(error, 403);
     const up = await sb.from("uploads").insert({ track_id: id, uploader_id: viewer.id, original_filename: input.filename, size_bytes: input.size_bytes, mime: input.mime });
     if (up.error) {
