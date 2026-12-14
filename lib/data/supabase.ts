@@ -10,8 +10,13 @@ import { slugify, type ValidUpload } from "../validation";
 import { NIGHTLY, RepoError, type AdminAction, type BuildResult, type NightlyResult, type Repo, type StationData } from "./repo";
 
 const TRACK_WITH_ARTIST = "*, artist:artists!inner(id,name,slug,published)";
+// Database guards (migration 20261214070000_hardening_r3) raise "quota: ..." and "rate_limited: ..." messages.
+// Those become HTTP 429 with the plain-English text, instead of a generic 400/403.
+const LIMIT_RE = /^(quota|rate_limited):\s*/;
 function fail(error: { message: string } | null, status = 500): asserts error is null {
-  if (error) throw new RepoError(error.message, status);
+  if (!error) return;
+  if (LIMIT_RE.test(error.message)) throw new RepoError(error.message.replace(LIMIT_RE, ""), 429);
+  throw new RepoError(error.message, status);
 }
 
 export class SupabaseRepo implements Repo {
@@ -99,7 +104,10 @@ export class SupabaseRepo implements Repo {
       duration_s: input.duration_s, storage_path: objectPath, ai_made: input.ai_made, suno_paid_plan: input.suno_paid_plan, rights_owner_ok: true }).select("*").single();
     fail(error, 403);
     const up = await sb.from("uploads").insert({ track_id: id, uploader_id: viewer.id, original_filename: input.filename, size_bytes: input.size_bytes, mime: input.mime });
-    fail(up.error, 403);
+    if (up.error) {
+      await sb.from("tracks").delete().eq("id", id); // don't leave a pending track with no file behind (e.g. storage quota hit)
+      fail(up.error, 403);
+    }
     return { track: track as Track, upload: await (await getStorage()).createUploadTarget(objectPath) };
   }
   async listMyTracks(viewer: Viewer) {
