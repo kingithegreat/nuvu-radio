@@ -1,8 +1,24 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Errors = Record<string, string>;
+type Draft = { title: string; genre: string; owner: boolean; ai: "" | "yes" | "no"; suno: "" | "paid" | "free" | "not-suno"; licence: boolean };
+const DRAFT_KEY = "nuvu-upload-draft";
+
+function titleFromFilename(name: string): string {
+  return name.replace(/\.mp3$/i, "").replace(/_/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function loadDraft(): Partial<Draft> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as Partial<Draft>) : {};
+  } catch {
+    return {};
+  }
+}
 
 function measureDuration(file: File): Promise<number | null> {
   return new Promise((resolve) => {
@@ -42,9 +58,42 @@ export function UploadForm({ genres }: { genres: string[] }) {
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<{ id: string; title: string } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const hydrated = useRef(false);
+  const lastAutoTitle = useRef("");
 
+  useEffect(() => {
+    const d = loadDraft();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restore form draft from sessionStorage on client mount
+    if (d.title) setTitle(d.title);
+    if (d.genre) setGenre(d.genre);
+    if (typeof d.owner === "boolean") setOwner(d.owner);
+    if (d.ai === "yes" || d.ai === "no") setAi(d.ai);
+    if (d.suno === "paid" || d.suno === "free" || d.suno === "not-suno") setSuno(d.suno);
+    if (typeof d.licence === "boolean") setLicence(d.licence);
+    hydrated.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated.current) return;
+    try {
+      const draft: Draft = { title, genre, owner, ai, suno, licence };
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch { /* ignore storage errors */ }
+  }, [title, genre, owner, ai, suno, licence]);
+
+  function onFileChange(nextFile: File | null) {
+    setFile(nextFile);
+    if (!nextFile) return;
+    const auto = titleFromFilename(nextFile.name);
+    if (!title.trim() || title === lastAutoTitle.current) {
+      setTitle(auto);
+      lastAutoTitle.current = auto;
+    }
+  }
+
+  const effectiveTitle = title.trim() || (file ? titleFromFilename(file.name) : "");
   const rightsDone = owner && ai !== "" && (ai === "no" || suno !== "") && licence;
-  const canSubmit = Boolean(file && title.trim() && genre && rightsDone) && state !== "sending";
+  const canSubmit = Boolean(file && effectiveTitle && genre && rightsDone) && state !== "sending";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,7 +104,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
     const duration_s = await measureDuration(file);
     const res = await fetch("/api/uploads", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title, genre, filename: file.name, size_bytes: file.size, mime: file.type, duration_s,
+      body: JSON.stringify({ title: effectiveTitle, genre, filename: file.name, size_bytes: file.size, mime: file.type, duration_s,
         rights_owner_ok: owner, ai_made: ai || undefined, suno: suno || undefined, accept_licence: licence }),
     });
     const data = await res.json();
@@ -63,6 +112,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
     const ok = await uploadWithProgress(data.upload.url, data.upload.headers ?? {}, file, setProgress);
     if (!ok) { setFormError("The file didn't upload. Try again."); setState("idle"); return; }
     setProgress(100);
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
     setResult({ id: data.track.id, title: data.track.title });
     setState("done");
   }
@@ -81,13 +131,13 @@ export function UploadForm({ genres }: { genres: string[] }) {
     <form className="card stack upload-form" onSubmit={submit} noValidate>
       <div className="field">
         <label htmlFor="file">MP3 file</label>
-        <input id="file" type="file" accept=".mp3,audio/mpeg" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-describedby="file-help" />
-        <p id="file-help" className="muted small">MP3 only, up to 50 MB.</p>
+        <input id="file" type="file" accept=".mp3,audio/mpeg" onChange={(e) => onFileChange(e.target.files?.[0] ?? null)} aria-describedby="file-help" />
+        <p id="file-help" className="muted small">MP3 only, up to 50 MB. Track title is auto-filled from your filename.</p>
         {errors.filename || errors.size_bytes ? <p className="field-error">{errors.filename ?? errors.size_bytes}</p> : null}
       </div>
       <div className="field">
-        <label htmlFor="title">Title</label>
-        <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+        <label htmlFor="title">Title <span className="muted small">(optional — auto-filled from file)</span></label>
+        <input id="title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Auto-filled when you pick an MP3" />
         {errors.title ? <p className="field-error">{errors.title}</p> : null}
       </div>
       <div className="field">
@@ -119,7 +169,7 @@ export function UploadForm({ genres }: { genres: string[] }) {
         ) : null}
         {suno === "free" ? <p className="field-warn">Free-plan Suno/Udio songs aren&apos;t licensed for broadcast, so they won&apos;t go into rotation.</p> : null}
         {errors.suno ? <p className="field-error">{errors.suno}</p> : null}
-        <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I agree to the <Link href="/licence">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms">Terms</Link>.</span></label>
+        <label className="check"><input type="checkbox" checked={licence} onChange={(e) => setLicence(e.target.checked)} /> <span>I agree to the <Link href="/licence" target="_blank" rel="noopener noreferrer">artist licence</Link> (free, non-exclusive, revocable) and the <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link>.</span></label>
         {errors.accept_licence ? <p className="field-error">{errors.accept_licence}</p> : null}
       </fieldset>
 

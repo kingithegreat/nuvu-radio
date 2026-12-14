@@ -18,7 +18,7 @@ export default async function UploadPage() {
           <Link className="btn btn-primary" href="/signin?next=/upload">Sign in</Link>
         </div>
       )}
-      <p className="muted small">By uploading you agree to the <Link href="/licence">artist licence</Link> and <Link href="/terms">Terms</Link>. See <Link href="/privacy">Privacy</Link> for what we store.</p>
+      <p className="muted small">By uploading you agree to the <Link href="/licence" target="_blank" rel="noopener noreferrer">artist licence</Link> and <Link href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link>. See <Link href="/privacy" target="_blank" rel="noopener noreferrer">Privacy</Link> for what we store.</p>
     </main>
   );
 }
